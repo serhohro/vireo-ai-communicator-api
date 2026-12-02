@@ -243,18 +243,26 @@ pub fn format_f64(x: f64) -> Result<String, WireError> {
     if x.fract() == 0.0 && x.abs() <= MAX_SAFE_INTEGER as f64 {
         return Ok(format!("{}", x as i64));
     }
-    // `{:e}` prints the shortest round-tripping digits: "1.5e1", "1e21", "5e-324".
-    let sci = format!("{:e}", x.abs());
-    let (mantissa, exp) = sci.split_once('e').expect("LowerExp output has an exponent");
-    let exp: i32 = exp.parse().expect("integer exponent");
-    let all_digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let digits = all_digits.trim_end_matches('0');
+    let mut buf = ryu::Buffer::new();
+    let ryu_str = buf.format_finite(x);
+    let (mantissa_raw, exp_opt) = match ryu_str.split_once('e') {
+        Some((m, e)) => (m, Some(e.parse::<i32>().expect("integer exponent"))),
+        None => (ryu_str, None),
+    };
+    let (int_part, frac_part) = mantissa_raw.split_once('.').unwrap_or((mantissa_raw, ""));
+    let digits_all = format!("{int_part}{frac_part}");
+    let stripped_leading = digits_all.trim_start_matches('0');
+    let leading_zeros = digits_all.len() - stripped_leading.len();
+    let digits = stripped_leading.trim_end_matches('0');
     let digits = if digits.is_empty() { "0" } else { digits };
+
+    let base_exp = exp_opt.unwrap_or(0);
+    let point = (int_part.len() as i32) + base_exp - (leading_zeros as i32);
     let k = digits.len() as i32;
-    let n = exp + 1; // value = 0.d1d2...dk * 10^n
+    let n = point;
 
     let mut out = String::new();
-    if x < 0.0 {
+    if x.is_sign_negative() {
         out.push('-');
     }
     if k <= n && n <= 21 {
