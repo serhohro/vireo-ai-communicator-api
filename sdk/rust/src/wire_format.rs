@@ -506,7 +506,8 @@ mod tests {
     }
 
     #[test]
-    fn test_jcs_sorts_keys] {
+    #[test]
+    fn test_jcs_sorts_keys() {
         let out = jcs_serialize(&json!({"b": 1, "a": 2})).unwrap();
         assert_eq!(out, b"{\"a\":2,\"b\":1}");
     }
