@@ -238,17 +238,27 @@ pub fn format_f64(x: f64) -> Result<String, WireError> {
         )));
     }
     if x == 0.0 {
-        return Ok("0".to_string()); // also -0.0
+        return Ok("0".to_string());
     }
     if x.fract() == 0.0 && x.abs() <= MAX_SAFE_INTEGER as f64 {
         return Ok(format!("{}", x as i64));
     }
+
     let mut buf = ryu::Buffer::new();
-    let ryu_str = buf.format_finite(x);
-    let (mantissa_raw, exp_opt) = match ryu_str.split_once('e') {
-        Some((m, e)) => (m, Some(e.parse::<i32>().expect("integer exponent"))),
-        None => (ryu_str, None),
+    let raw = buf.format_finite(x);
+    let unsigned_raw = raw.strip_prefix('-').unwrap_or(raw);
+
+    let (mantissa_raw, exp_opt) = match unsigned_raw.split_once('e') {
+        Some((m, e)) => (
+            m,
+            Some(
+                e.parse::<i32>()
+                    .map_err(|err| WireError::Serialization(err.to_string()))?,
+            ),
+        ),
+        None => (unsigned_raw, None),
     };
+
     let (int_part, frac_part) = mantissa_raw.split_once('.').unwrap_or((mantissa_raw, ""));
     let digits_all = format!("{int_part}{frac_part}");
     let stripped_leading = digits_all.trim_start_matches('0');
@@ -257,24 +267,28 @@ pub fn format_f64(x: f64) -> Result<String, WireError> {
     let digits = if digits.is_empty() { "0" } else { digits };
 
     let base_exp = exp_opt.unwrap_or(0);
-    let point = (int_part.len() as i32) + base_exp - (leading_zeros as i32);
+    let n = (int_part.len() as i32) + base_exp - (leading_zeros as i32);
     let k = digits.len() as i32;
-    let n = point;
 
     let mut out = String::new();
     if x.is_sign_negative() {
         out.push('-');
     }
+
     if k <= n && n <= 21 {
         out.push_str(digits);
         out.push_str(&"0".repeat((n - k) as usize));
     } else if 0 < n && n <= 21 {
-        out.push_str(&digits[..n as usize]);
+        let idx = n as usize;
+        out.push_str(&digits[..idx]);
         out.push('.');
-        out.push_str(&digits[n as usize..]);
+        out.push_str(&digits[idx..]);
     } else if -6 < n && n <= 0 {
         out.push_str("0.");
-        out.push_str(&"0".repeat((-n) as usize));
+        let zeros = (-n) as usize;
+        if zeros > 0 {
+            out.push_str(&"0".repeat(zeros));
+        }
         out.push_str(digits);
     } else {
         let e = n - 1;
@@ -287,6 +301,7 @@ pub fn format_f64(x: f64) -> Result<String, WireError> {
         out.push(if e >= 0 { '+' } else { '-' });
         out.push_str(&e.abs().to_string());
     }
+
     Ok(out)
 }
 
@@ -491,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn test_jcs_sorts_keys() {
+    fn test_jcs_sorts_keys] {
         let out = jcs_serialize(&json!({"b": 1, "a": 2})).unwrap();
         assert_eq!(out, b"{\"a\":2,\"b\":1}");
     }
