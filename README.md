@@ -85,7 +85,7 @@ Illegal transitions are physically forbidden by `VireoStateMachine`.
 
 ## Quick Start (Python)
 
-git clone https://github.com/serhohro/vireo-ai-communicator-api.git
+git clone [https://github.com/serhohro/vireo-ai-communicator-api.git](https://github.com/serhohro/vireo-ai-communicator-api.git)
 cd vireo-ai-communicator-api
 pip install -r requirements.txt
 pytest
