@@ -1,60 +1,35 @@
 """
-Vireo Protocol Core v3.1
+Vireo protocol core: state machine, envelope validation and verification,
+nonce replay protection, the ``VireoMessage`` wrapper, version constants.
 
-Central protocol module:
-- State machine (VireoStateMachine, ProtocolState)
-- Signature verification
-- Nonce replay protection
-- Message wrapper
-- Version constants
-
-Exports:
-    ProtocolState          — 12 lifecycle states
-    VireoStateMachine      — physically forbids illegal transitions
-    IllegalTransitionError — raised on illegal transition
-    TERMINAL_STATES        — frozenset of terminal states
-    verify_vireo_signature — real Ed25519 verification
-    NonceManager           — SQLite-backed replay protection
-    VireoMessage           — high-level envelope + signature wrapper
-    validate_envelope      — structural validation
-    PROTOCOL_VERSION       — "3.1"
-    WIRE_VERSION           — 0x0301
+Public names are imported lazily (see ``core._lazy``).
 """
 
-from .state import (
-    ProtocolState,
-    VireoStateMachine,
-    IllegalTransitionError,
-    TERMINAL_STATES,
-)
-from .verification import verify_vireo_signature
-from .nonce_manager import NonceManager
-from .message import VireoMessage
-from .validator import validate_envelope
-from .version import PROTOCOL_VERSION, WIRE_VERSION
+from core._lazy import lazy_exports
+from core.version import __version__  # noqa: F401
 
-__all__ = [
-    # State
-    "ProtocolState",
-    "VireoStateMachine",
-    "IllegalTransitionError",
-    "TERMINAL_STATES",
+_EXPORTS = {
+    # core.protocol.state
+    "ProtocolState": "core.protocol.state",
+    "VireoStateMachine": "core.protocol.state",
+    "IllegalTransitionError": "core.protocol.state",
+    "TERMINAL_STATES": "core.protocol.state",
+    "state_for_intent": "core.protocol.state",
+    # core.types
+    "Intent": "core.types",
+    # core.protocol.verification
+    "verify_vireo_signature": "core.protocol.verification",
+    # core.protocol.nonce_manager
+    "NonceManager": "core.protocol.nonce_manager",
+    # core.protocol.message
+    "VireoMessage": "core.protocol.message",
+    # core.protocol.validator
+    "validate_envelope": "core.protocol.validator",
+    "decode_envelope": "core.protocol.validator",
+    # core.version
+    "PROTOCOL_VERSION": "core.version",
+    "WIRE_VERSION": "core.version",
+}
 
-    # Verification
-    "verify_vireo_signature",
-
-    # Nonce
-    "NonceManager",
-
-    # Message
-    "VireoMessage",
-
-    # Validation
-    "validate_envelope",
-
-    # Version
-    "PROTOCOL_VERSION",
-    "WIRE_VERSION",
-]
-
-__version__ = "3.1.0"
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = lazy_exports(__name__, _EXPORTS, globals())

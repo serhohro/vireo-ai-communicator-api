@@ -62,7 +62,7 @@ class NegotiatorAgent(Agent):
 
     @staticmethod
     def _terms_hash(terms: dict) -> str:
-        from core.crypto.hashing import blake2b_256
+        from core.crypto.blake2b import blake2b_256
         import json
         canonical = json.dumps(terms, sort_keys=True, separators=(",", ":")).encode()
         return blake2b_256(canonical).hex()

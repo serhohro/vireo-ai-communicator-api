@@ -6,8 +6,9 @@
 # Build:
 #   docker build -t vireo-api:latest -f docker/Dockerfile.python .
 #
-# Run:
-#   docker run -p 8000:8000 vireo-api:latest
+# Run (secure mode; data and keys persist in the volume):
+#   docker run -p 8000:8000 -v vireo-data:/app/data #     -e VIREO_KEYSTORE_PASSPHRASE=... vireo-api:latest
+#   docker exec <container> python -m api.auth create --label admin   # first API key
 #
 # ============================================================
 
@@ -72,7 +73,7 @@ EXPOSE 8000
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8000/api/health || exit 1
 
 # ============================================================
 # STAGE 3: DEVELOPMENT
@@ -98,11 +99,26 @@ ENV VIREO_DEBUG=true
 
 FROM app AS production
 
-ENV VIREO_ENV=production
-ENV VIREO_DEBUG=false
+# Network-facing deployment: secure mode (API keys required on state-changing
+# endpoints, demo key tools disabled, FULL nonce sync, encrypted key store).
+# Supply VIREO_KEYSTORE_PASSPHRASE at run time (never bake it into the image).
+ENV VIREO_ENV=production \
+    VIREO_DEBUG=false \
+    VIREO_SECURITY_MODE=secure \
+    VIREO_NONCE_DB=/app/data/nonces.db \
+    VIREO_DID_REGISTRY=/app/data/did_registry.json \
+    VIREO_KEY_STORE=/app/data/keys.json \
+    VIREO_API_KEYS=/app/data/api_keys.json \
+    VIREO_TEST_STATUS=/app/data/test_status.json
 
-# Запуск API сервера через uvicorn
-CMD ["uvicorn", "api.server:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+# Flask is WSGI (not ASGI): gunicorn with ONE worker, because agents, contracts
+# and sessions are held in process memory (api/state.py); threads give concurrency.
+RUN pip install --no-cache-dir gunicorn==23.0.0 \
+    && useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin vireo \
+    && chown -R vireo /app/data /app/logs
+USER vireo
+VOLUME ["/app/data"]
+CMD ["gunicorn", "--workers", "1", "--threads", "8", "--bind", "0.0.0.0:8000", "--access-logfile", "-", "api.wsgi:app"]
 
 # ============================================================
 # STAGE 5: WITH OLLAMA
@@ -118,7 +134,8 @@ COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["uvicorn", "api.server:app", "--host", "0.0.0.0", "--port", "8000"]
+RUN pip install --no-cache-dir gunicorn==23.0.0
+CMD ["gunicorn", "--workers", "1", "--threads", "8", "--bind", "0.0.0.0:8000", "api.wsgi:app"]
 
 # ============================================================
 # STAGE 6: TEST

@@ -1,11 +1,12 @@
 # api/websocket.py
 """Vireo WebSocket manager."""
 
-import json
 import logging
 from typing import Dict, Set, Optional, Any
 from dataclasses import dataclass
-from flask_socketio import emit, join_room, leave_room
+from flask import request
+from flask_socketio import emit
+from core.version import WIRE_VERSION_STRING, __version__
 
 logger = logging.getLogger(__name__)
 
@@ -110,8 +111,8 @@ def setup_socketio_handlers(socketio):
         """Handle client connection."""
         logger.info(f"Client connected: {request.sid}")
         emit('connected', {
-            'version': '3.0.0',
-            'protocol': 'Open Wire v3.0.0'
+            'version': __version__,
+            'protocol': f'Vireo wire {WIRE_VERSION_STRING}'
         })
     
     @socketio.on('disconnect')

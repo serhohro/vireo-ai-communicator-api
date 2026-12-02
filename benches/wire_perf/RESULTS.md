@@ -77,3 +77,32 @@ MAY claim:
 
 Reproducibility: any third party with Python 3.10+ can re-run these
 benchmarks on their hardware to verify the numbers above.
+
+---
+
+## Hot path before/after refactoring (2026-11-30)
+
+**Command:** `python -m benches.wire_perf.bench_hotpath` (min of 7 repeats), run
+5 times alternating between the pre-refactoring commit (`b5e8f52`) and the
+refactored tree; table shows the per-metric minimum across rounds.
+**Environment:** Windows 11, Python 3.11.9. The machine is noisy
+(±30–50 % between identical runs), hence the interleaving and minima.
+
+| Metric | Before | After | Change | Why |
+|---|---:|---:|---:|---|
+| encode small | 4.62 µs | 2.57 µs | **1.80×** | single precompiled `struct.Struct`, exact-type dispatch |
+| encode medium | 8.91 µs | 7.58 µs | **1.18×** | |
+| encode large (1000 rows) | 3539 µs | 3692 µs | 0.96× | now RFC 8785-correct (UTF-16 key order, ECMAScript numbers, NFC dedup) in Python instead of C `json.dumps` |
+| parse small | 2.66 µs | 3.76 µs | 0.71× | duplicate-key / NaN rejection (`object_pairs_hook`) |
+| parse large | 556 µs | 838 µs | 0.66× | same; ~0.26 µs per JSON object |
+| Ed25519 sign | 59.9 µs | 30.3 µs | **1.98×** | cached `SigningKey` (no public-key re-derivation per call) |
+| Ed25519 verify | 85.8 µs | 86.9 µs | 1.0× | dominated by the curve operation |
+| full envelope verify | 84 µs | 101 µs | ~1.0× | Ed25519-bound; +~1.5 µs for the new sender-hash binding check (rest is noise) |
+| nonce check+store | 456 µs | 56 µs | **8.1×** | one `INSERT OR IGNORE` instead of SELECT+INSERT; WAL `synchronous=NORMAL` |
+| `import core` | 92.8 ms | 1.7 ms | **55×** | lazy package `__init__`s (PEP 562) |
+| `import core.crypto.canonical` | 91.3 ms | 22.5 ms | **4.1×** | lazy parents, no `pathlib`/`decimal` on the import path |
+| `import api` | 406 ms | 404 ms | 1.0× | dominated by Flask/Werkzeug itself |
+
+Intermediate point (after the RFC 8785 fix, before optimizing): encode large
+5568 µs, parse large 2557 µs — the optimization pass recovered 1.5× / 3.1×
+of that.

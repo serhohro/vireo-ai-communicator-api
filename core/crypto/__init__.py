@@ -1,62 +1,35 @@
 """
-Vireo Crypto Module v3.1
+Vireo crypto: RFC 8785 canonicalization + wire encoding, BLAKE2b-256, Ed25519.
 
-Provides:
-- RFC 8785 JSON Canonicalization
-- BLAKE2b-256 hashing
-- Ed25519 signing/verification
-- Canonical wire byte encoding
+Public names are imported lazily (see ``core._lazy``).
 """
 
-from .canonical import (
-    jcs_serialize,
-    canonical_wire_bytes,
-    parse_wire_bytes,
-    INTENT,
-    REVERSE_INTENT,
-    WIRE_MAGIC,
-    WIRE_VERSION,
-    HEADER_SIZE,
-)
-from .blake2b import (
-    DIGEST_SIZE,
-    blake2b_256,
-    payload_hash,
-    wire_hash,
-    did_hash,
-    hash_bytes,
-    hash_payload,
-)
-from .ed25519 import (
-    generate_keypair,
-    sign_vireo_message,
-    verify_vireo_message,
-)
+from core._lazy import lazy_exports
+from core.version import __version__  # noqa: F401
 
-__all__ = [
-    # Canonical
-    "jcs_serialize",
-    "canonical_wire_bytes",
-    "parse_wire_bytes",
-    "INTENT",
-    "REVERSE_INTENT",
-    "WIRE_MAGIC",
-    "WIRE_VERSION",
-    "HEADER_SIZE",
+_EXPORTS = {
+    # core.crypto.canonical
+    "jcs_serialize": "core.crypto.canonical",
+    "canonical_wire_bytes": "core.crypto.canonical",
+    "parse_wire_bytes": "core.crypto.canonical",
+    "format_number": "core.crypto.canonical",
+    "INTENT": "core.crypto.canonical",
+    "REVERSE_INTENT": "core.crypto.canonical",
+    "WIRE_MAGIC": "core.crypto.canonical",
+    "WIRE_VERSION": "core.crypto.canonical",
+    "HEADER_SIZE": "core.crypto.canonical",
+    # core.crypto.blake2b
+    "DIGEST_SIZE": "core.crypto.blake2b",
+    "blake2b_256": "core.crypto.blake2b",
+    "payload_hash": "core.crypto.blake2b",
+    "wire_hash": "core.crypto.blake2b",
+    "did_hash": "core.crypto.blake2b",
+    # core.crypto.ed25519
+    "generate_keypair": "core.crypto.ed25519",
+    "sign_vireo_message": "core.crypto.ed25519",
+    "verify_vireo_message": "core.crypto.ed25519",
+    "clear_key_cache": "core.crypto.ed25519",
+}
 
-    # Hashing
-    "DIGEST_SIZE",
-    "blake2b_256",
-    "payload_hash",
-    "wire_hash",
-    "did_hash",
-    "hash_bytes",
-    "hash_payload",
-
-    # Ed25519
-    "generate_keypair",
-    "sign_vireo_message",
-    "verify_vireo_message",
-]
-
-__version__ = "3.1.0"
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = lazy_exports(__name__, _EXPORTS, globals())

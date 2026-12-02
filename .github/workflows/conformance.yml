@@ -28,6 +28,12 @@ jobs:
       - name: Run conformance tests
         run: pytest tests/conformance/ -v
 
+      - name: Run full Python test suite
+        run: pytest -q
+
+      - name: Run wire/crypto tests under python -O (asserts stripped)
+        run: python -O -m pytest -q tests/unit tests/conformance tests/interop
+
       - name: Regenerate test vector and verify stability
         run: |
           cp tests/conformance/vectors/001_propose_commit.json /tmp/before.json
@@ -72,6 +78,12 @@ jobs:
       - name: Cross-language conformance test
         run: cargo test --test test_vectors -- --nocapture
 
+      - name: Pending vectors (informational, see docs/CROSS_LANGUAGE_CONFORMANCE.md)
+        continue-on-error: true
+        env:
+          VIREO_INCLUDE_PENDING: "1"
+        run: cargo test --test test_vectors -- --nocapture
+
   typescript:
     name: TypeScript SDK conformance
     runs-on: ubuntu-latest
@@ -91,6 +103,12 @@ jobs:
 
       - name: Run conformance tests
         run: npm test
+
+      - name: Pending vectors (informational, see docs/CROSS_LANGUAGE_CONFORMANCE.md)
+        continue-on-error: true
+        env:
+          VIREO_INCLUDE_PENDING: "1"
+        run: npm test -- tests/conformance_vectors.test.ts
 
   conformance-status:
     name: North Star

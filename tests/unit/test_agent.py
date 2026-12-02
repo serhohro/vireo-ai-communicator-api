@@ -1,469 +1,135 @@
-# Vireo v3.0.0 — Agent Unit Tests
+"""Unit tests for protocol.agent.Agent (signing, verification, replay, state)."""
+
+import uuid
 
 import pytest
-import time
-import uuid
+
+from core.crypto.blake2b import did_hash
 from core.crypto.ed25519 import generate_keypair
-from core.protocol.message import Message, Intent
+from core.protocol.message import VireoMessage
 from protocol.agent import Agent
 
 
-class TestAgent:
-    """Unit tests for Agent."""
-    
-    def test_agent_creation(self):
-        """Test agent creation."""
-        private_key, public_key = generate_keypair()
-        agent = Agent(
-            agent_id="test-agent-001",
-            private_key=private_key,
-            public_key=public_key,
-            name="TestAgent",
-            capabilities=["chat", "execute", "verify"]
-        )
-        
-        assert agent.id == "test-agent-001"
-        assert agent.did == "did:vireo:agent:test-agent-001"
-        assert agent.name == "TestAgent"
-        assert agent.capabilities == ["chat", "execute", "verify"]
-        assert agent.get_state() == "DISCOVER"
-        assert agent.is_complete() is False
-    
-    def test_agent_propose(self):
-        """Test agent propose method."""
-        private_key, public_key = generate_keypair()
-        agent = Agent(
-            agent_id="agent-alice",
-            private_key=private_key,
-            public_key=public_key,
-            capabilities=["chat", "execute"]
-        )
-        
-        contract = {
-            "name": "TestContract",
-            "terms": {"max_tokens": 1000, "timeout_sec": 30}
+def _agent(prefix="agent"):
+    kp = generate_keypair()
+    # make_did() derives the DID from the name, so keep names unique per test.
+    name = f"{prefix}-{uuid.uuid4().hex[:8]}"
+    return Agent(name, kp["private_key_hex"], kp["public_key_hex"], name=name)
+
+
+@pytest.fixture
+def alice():
+    return _agent("alice")
+
+
+@pytest.fixture
+def bob():
+    return _agent("bob")
+
+
+class TestAgentBasics:
+    def test_creation(self, alice):
+        assert alice.did.startswith("did:vireo:")
+        assert alice.state_info()["state"] == "DISCOVER"
+        assert alice.capabilities == []
+
+    def test_capabilities_deduplicated(self, alice):
+        for cap in ("chat", "execute", "chat"):
+            alice.add_capability(cap)
+        assert alice.capabilities == ["chat", "execute"]
+
+    def test_send_shape(self, alice, bob):
+        msg = alice.send("PROPOSE", {"x": 1}, bob.did)
+        assert msg["sender_did"] == alice.did
+        assert len(bytes.fromhex(msg["signature"])) == 64
+        env = msg["envelope"]
+        assert env["intent"] == "PROPOSE"
+        assert len(bytes.fromhex(env["nonce"])) == 16
+
+
+class TestAgentExchange:
+    def test_receive_propose(self, alice, bob):
+        res = bob.receive(alice.propose(bob.did, {"price": 100}, "analyze"))
+        assert res["accepted"], res
+        assert res["state"] == "PROPOSE"
+        assert res["payload"]["terms"] == {"price": 100}
+
+    def test_full_lifecycle(self, alice, bob):
+        assert bob.receive(alice.propose(bob.did, {}, "task"))["accepted"]
+        for intent in ("NEGOTIATE", "COMMIT", "EXECUTE", "VERIFY", "DONE"):
+            res = bob.receive(alice.send(intent, {}, bob.did))
+            assert res["accepted"], (intent, res)
+            assert res["state"] == intent
+        assert bob.state_info()["is_terminal"]
+
+    def test_reject_maps_to_rejected_state(self, alice, bob):
+        bob.receive(alice.propose(bob.did, {}, "task"))
+        res = bob.receive(alice.send("REJECT", {"reason": "too expensive"}, bob.did))
+        assert res["accepted"], res
+        assert res["state"] == "REJECTED"
+
+    def test_escalation(self, alice, bob):
+        bob.receive(alice.propose(bob.did, {}, "task"))
+        for intent in ("NEGOTIATE", "COMMIT", "EXECUTE", "VERIFY", "ESCALATED", "DONE"):
+            assert bob.receive(alice.send(intent, {}, bob.did))["accepted"], intent
+        assert bob.state_info()["state"] == "DONE"
+
+
+class TestAgentRejections:
+    def test_tampered_payload(self, alice, bob):
+        msg = alice.propose(bob.did, {"price": 100}, "task")
+        msg["envelope"]["payload"]["terms"]["price"] = 1
+        res = bob.receive(msg)
+        assert not res["accepted"]
+        assert "Signature" in res["error"]
+        assert bob.state_info()["state"] == "DISCOVER"
+
+    def test_spoofed_sender_did(self, alice, bob):
+        # Mallory signs a header that names Alice as sender: the claimed
+        # sender_did (Mallory, valid key) must not override the signed hash.
+        mallory = _agent("mallory")
+        env = mallory.build_envelope("PROPOSE", {}, bob.did)
+        env["sender_did_hash"] = did_hash(alice.did)
+        msg = {
+            "envelope": {**env, **{k: env[k].hex() for k in ("nonce", "sender_did_hash", "recipient_did_hash")}},
+            "signature": mallory.sign_envelope(env),
+            "sender_did": mallory.did,
         }
-        
-        msg = agent.propose("agent-bob", contract)
-        
-        assert msg.intent == Intent.PROPOSE
-        assert msg.sender == "did:vireo:agent:agent-alice"
-        assert msg.recipient == "did:vireo:agent:agent-bob"
-        assert msg.proposal_id.startswith("prop_agent-alice_")
-        assert msg.payload == contract
-        
-        # Verify signature
-        assert msg.verify(public_key)
-        assert agent.get_state() == "PROPOSE"
-    
-    def test_agent_commit(self):
-        """Test agent commit method."""
-        private_key, public_key = generate_keypair()
-        agent = Agent(
-            agent_id="agent-alice",
-            private_key=private_key,
-            public_key=public_key
-        )
-        
-        proposal_id = "prop_test_001"
-        msg = agent.commit("agent-bob", proposal_id)
-        
-        assert msg.intent == Intent.COMMIT
-        assert msg.sender == "did:vireo:agent:agent-alice"
-        assert msg.recipient == "did:vireo:agent:agent-bob"
-        assert msg.proposal_id == proposal_id
-        assert msg.verify(public_key)
-    
-    def test_agent_execute(self):
-        """Test agent execute method."""
-        private_key, public_key = generate_keypair()
-        agent = Agent(
-            agent_id="agent-alice",
-            private_key=private_key,
-            public_key=public_key
-        )
-        
-        proposal_id = "prop_test_001"
-        msg = agent.execute("agent-bob", proposal_id)
-        
-        assert msg.intent == Intent.EXECUTE
-        assert msg.sender == "did:vireo:agent:agent-alice"
-        assert msg.recipient == "did:vireo:agent:agent-bob"
-        assert msg.proposal_id == proposal_id
-        assert msg.verify(public_key)
-    
-    def test_agent_verify(self):
-        """Test agent verify method."""
-        private_key, public_key = generate_keypair()
-        agent = Agent(
-            agent_id="agent-alice",
-            private_key=private_key,
-            public_key=public_key
-        )
-        
-        proposal_id = "prop_test_001"
-        result = {"status": "success", "accuracy": 0.95}
-        msg = agent.verify("agent-bob", proposal_id, result)
-        
-        assert msg.intent == Intent.VERIFY
-        assert msg.sender == "did:vireo:agent:agent-alice"
-        assert msg.recipient == "did:vireo:agent:agent-bob"
-        assert msg.proposal_id == proposal_id
-        assert msg.payload == result
-        assert msg.verify(public_key)
-    
-    def test_agent_done(self):
-        """Test agent done method."""
-        private_key, public_key = generate_keypair()
-        agent = Agent(
-            agent_id="agent-alice",
-            private_key=private_key,
-            public_key=public_key
-        )
-        
-        proposal_id = "prop_test_001"
-        msg = agent.done("agent-bob", proposal_id)
-        
-        assert msg.intent == Intent.DONE
-        assert msg.sender == "did:vireo:agent:agent-alice"
-        assert msg.recipient == "did:vireo:agent:agent-bob"
-        assert msg.proposal_id == proposal_id
-        assert msg.verify(public_key)
-    
-    def test_agent_escalate(self):
-        """Test agent escalate method."""
-        private_key, public_key = generate_keypair()
-        agent = Agent(
-            agent_id="agent-alice",
-            private_key=private_key,
-            public_key=public_key
-        )
-        
-        proposal_id = "prop_test_001"
-        reason = "Verification failed"
-        msg = agent.escalate("agent-bob", proposal_id, reason)
-        
-        assert msg.intent == Intent.ESCALATE
-        assert msg.sender == "did:vireo:agent:agent-alice"
-        assert msg.recipient == "did:vireo:agent:agent-bob"
-        assert msg.proposal_id == proposal_id
-        assert msg.payload == {"reason": reason}
-        assert msg.verify(public_key)
-    
-    def test_agent_receive_propose(self):
-        """Test agent receiving PROPOSE message."""
-        private_key_alice, public_key_alice = generate_keypair()
-        private_key_bob, public_key_bob = generate_keypair()
-        
-        alice = Agent(
-            agent_id="agent-alice",
-            private_key=private_key_alice,
-            public_key=public_key_alice,
-            capabilities=["chat", "execute"]
-        )
-        
-        bob = Agent(
-            agent_id="agent-bob",
-            private_key=private_key_bob,
-            public_key=public_key_bob,
-            capabilities=["chat", "execute"]
-        )
-        
-        # Bob proposes to Alice
-        contract = {"terms": {"max_tokens": 1000}}
-        propose_msg = bob.propose("agent-alice", contract)
-        
-        # Alice receives proposal
-        response = alice.receive(propose_msg)
-        
-        assert response is not None
-        assert response.intent == Intent.COMMIT
-        assert response.recipient == bob.did
-        assert response.proposal_id == propose_msg.proposal_id
-    
-    def test_agent_receive_commit(self):
-        """Test agent receiving COMMIT message."""
-        private_key_alice, public_key_alice = generate_keypair()
-        private_key_bob, public_key_bob = generate_keypair()
-        
-        alice = Agent(
-            agent_id="agent-alice",
-            private_key=private_key_alice,
-            public_key=public_key_alice,
-            capabilities=["chat", "execute"]
-        )
-        
-        bob = Agent(
-            agent_id="agent-bob",
-            private_key=private_key_bob,
-            public_key=public_key_bob,
-            capabilities=["chat", "execute"]
-        )
-        
-        # Alice proposes to Bob
-        contract = {"terms": {"max_tokens": 1000}}
-        propose_msg = alice.propose("agent-bob", contract)
-        
-        # Bob receives and commits
-        commit_response = bob.receive(propose_msg)
-        
-        # Alice receives commit
-        response = alice.receive(commit_response)
-        
-        assert response is not None
-        assert response.intent == Intent.EXECUTE
-        assert response.recipient == bob.did
-        assert response.proposal_id == propose_msg.proposal_id
-    
-    def test_agent_receive_execute(self):
-        """Test agent receiving EXECUTE message."""
-        private_key_alice, public_key_alice = generate_keypair()
-        private_key_bob, public_key_bob = generate_keypair()
-        
-        alice = Agent(
-            agent_id="agent-alice",
-            private_key=private_key_alice,
-            public_key=public_key_alice,
-            capabilities=["chat", "execute"]
-        )
-        
-        bob = Agent(
-            agent_id="agent-bob",
-            private_key=private_key_bob,
-            public_key=public_key_bob,
-            capabilities=["chat", "execute"]
-        )
-        
-        # Full negotiation flow
-        propose_msg = alice.propose("agent-bob", {"terms": {"max_tokens": 1000}})
-        commit_msg = bob.receive(propose_msg)
-        execute_msg = alice.receive(commit_msg)
-        
-        # Bob receives execute
-        response = bob.receive(execute_msg)
-        
-        assert response is not None
-        assert response.intent == Intent.VERIFY
-        assert response.recipient == alice.did
-        assert response.proposal_id == propose_msg.proposal_id
-    
-    def test_agent_receive_verify(self):
-        """Test agent receiving VERIFY message."""
-        private_key_alice, public_key_alice = generate_keypair()
-        private_key_bob, public_key_bob = generate_keypair()
-        
-        alice = Agent(
-            agent_id="agent-alice",
-            private_key=private_key_alice,
-            public_key=public_key_alice,
-            capabilities=["chat", "execute"]
-        )
-        
-        bob = Agent(
-            agent_id="agent-bob",
-            private_key=private_key_bob,
-            public_key=public_key_bob,
-            capabilities=["chat", "execute"]
-        )
-        
-        # Full negotiation flow
-        propose_msg = alice.propose("agent-bob", {"terms": {"max_tokens": 1000}})
-        commit_msg = bob.receive(propose_msg)
-        execute_msg = alice.receive(commit_msg)
-        verify_msg = bob.receive(execute_msg)
-        
-        # Alice receives verify
-        response = alice.receive(verify_msg)
-        
-        assert response is not None
-        assert response.intent == Intent.DONE
-        assert response.recipient == bob.did
-        assert response.proposal_id == propose_msg.proposal_id
-    
-    def test_agent_receive_done(self):
-        """Test agent receiving DONE message."""
-        private_key_alice, public_key_alice = generate_keypair()
-        private_key_bob, public_key_bob = generate_keypair()
-        
-        alice = Agent(
-            agent_id="agent-alice",
-            private_key=private_key_alice,
-            public_key=public_key_alice,
-            capabilities=["chat", "execute"]
-        )
-        
-        bob = Agent(
-            agent_id="agent-bob",
-            private_key=private_key_bob,
-            public_key=public_key_bob,
-            capabilities=["chat", "execute"]
-        )
-        
-        # Full negotiation flow
-        propose_msg = alice.propose("agent-bob", {"terms": {"max_tokens": 1000}})
-        commit_msg = bob.receive(propose_msg)
-        execute_msg = alice.receive(commit_msg)
-        verify_msg = bob.receive(execute_msg)
-        done_msg = alice.receive(verify_msg)
-        
-        # Bob receives done
-        response = bob.receive(done_msg)
-        
-        assert response is None  # Done is terminal, no response
-    
-    def test_agent_reject_proposal(self):
-        """Test agent rejecting a proposal."""
-        private_key_alice, public_key_alice = generate_keypair()
-        private_key_bob, public_key_bob = generate_keypair()
-        
-        alice = Agent(
-            agent_id="agent-alice",
-            private_key=private_key_alice,
-            public_key=public_key_alice,
-            capabilities=["chat"]  # No execute capability
-        )
-        
-        bob = Agent(
-            agent_id="agent-bob",
-            private_key=private_key_bob,
-            public_key=public_key_bob,
-            capabilities=["chat", "execute"]
-        )
-        
-        # Bob proposes with capability Alice doesn't have
-        contract = {"capabilities": ["execute"]}
-        propose_msg = bob.propose("agent-alice", contract)
-        
-        # Alice receives and rejects
-        response = alice.receive(propose_msg)
-        
-        assert response is not None
-        assert response.intent == Intent.REJECT
-        assert response.recipient == bob.did
-        assert response.proposal_id == propose_msg.proposal_id
-    
-    def test_agent_invalid_signature(self):
-        """Test agent rejects message with invalid signature."""
-        private_key_alice, public_key_alice = generate_keypair()
-        private_key_bob, public_key_bob = generate_keypair()
-        
-        alice = Agent(
-            agent_id="agent-alice",
-            private_key=private_key_alice,
-            public_key=public_key_alice
-        )
-        
-        # Create message with wrong signature
-        msg = Message.create(
-            sender="did:vireo:agent:bob",
-            recipient="did:vireo:agent:alice",
-            intent=Intent.PROPOSE,
-            proposal_id="prop_test",
-            payload={"hello": "world"}
-        )
-        # Sign with Alice's key instead of Bob's
-        msg.sign(private_key_alice)
-        
-        # Alice should reject
-        with pytest.raises(Exception):
-            alice.receive(msg)
-    
-    def test_agent_idempotency(self):
-        """Test agent idempotency."""
-        private_key_alice, public_key_alice = generate_keypair()
-        private_key_bob, public_key_bob = generate_keypair()
-        
-        alice = Agent(
-            agent_id="agent-alice",
-            private_key=private_key_alice,
-            public_key=public_key_alice,
-            capabilities=["chat", "execute"]
-        )
-        
-        bob = Agent(
-            agent_id="agent-bob",
-            private_key=private_key_bob,
-            public_key=public_key_bob,
-            capabilities=["chat", "execute"]
-        )
-        
-        # Complete a transaction
-        propose_msg = alice.propose("agent-bob", {"terms": {"max_tokens": 1000}})
-        commit_msg = bob.receive(propose_msg)
-        execute_msg = alice.receive(commit_msg)
-        verify_msg = bob.receive(execute_msg)
-        done_msg = alice.receive(verify_msg)
-        bob.receive(done_msg)
-        
-        # Try to process the same commit again
-        response = bob.receive(commit_msg)  # Same commit message
-        
-        # Should be idempotent - no response
-        assert response is None
-    
-    def test_agent_state_transitions(self):
-        """Test agent state machine transitions."""
-        private_key, public_key = generate_keypair()
-        agent = Agent(
-            agent_id="agent-alice",
-            private_key=private_key,
-            public_key=public_key,
-            capabilities=["chat", "execute"]
-        )
-        
-        # Initial state
-        assert agent.get_state() == "DISCOVER"
-        
-        # PROPOSE
-        agent.propose("agent-bob", {})
-        assert agent.get_state() == "PROPOSE"
-        
-        # COMMIT
-        agent.commit("agent-bob", "prop_001")
-        assert agent.get_state() == "COMMIT"
-        
-        # EXECUTE
-        agent.execute("agent-bob", "prop_001")
-        assert agent.get_state() == "EXECUTE"
-        
-        # VERIFY
-        agent.verify("agent-bob", "prop_001", {})
-        assert agent.get_state() == "VERIFY"
-        
-        # DONE
-        agent.done("agent-bob", "prop_001")
-        assert agent.get_state() == "DONE"
-        assert agent.is_complete() is True
-    
-    def test_agent_escalate_flow(self):
-        """Test agent escalation flow."""
-        private_key_alice, public_key_alice = generate_keypair()
-        private_key_bob, public_key_bob = generate_keypair()
-        
-        alice = Agent(
-            agent_id="agent-alice",
-            private_key=private_key_alice,
-            public_key=public_key_alice
-        )
-        
-        bob = Agent(
-            agent_id="agent-bob",
-            private_key=private_key_bob,
-            public_key=public_key_bob
-        )
-        
-        # Create a transaction
-        propose_msg = alice.propose("agent-bob", {"terms": {"max_tokens": 1000}})
-        commit_msg = bob.receive(propose_msg)
-        execute_msg = alice.receive(commit_msg)
-        
-        # Bob fails verification
-        verify_msg = bob.receive(execute_msg)
-        
-        # Alice receives verify failure
-        response = alice.receive(verify_msg)
-        
-        assert response is not None
-        assert response.intent == Intent.ESCALATE
-        assert response.recipient == bob.did
-        assert "reason" in response.payload
+        res = bob.receive(msg)
+        assert not res["accepted"] and "sender_did_hash" in res["error"]
+
+    def test_unregistered_sender(self, bob):
+        kp = generate_keypair()
+        ghost = VireoMessage(
+            intent="PROPOSE", payload={},
+            sender_did="did:vireo:ghost", recipient_did=bob.did,
+        ).sign(kp["private_key_hex"])
+        res = bob.receive(ghost.to_dict())
+        assert not res["accepted"] and "resolve" in res["error"]
+
+    def test_replay(self, alice, bob):
+        msg = alice.propose(bob.did, {}, "task")
+        assert bob.receive(msg)["accepted"]
+        res = bob.receive(msg)
+        assert not res["accepted"] and "replay" in res["error"]
+
+    def test_illegal_transition(self, alice, bob):
+        res = bob.receive(alice.send("DONE", {}, bob.did))
+        assert not res["accepted"] and "transition" in res["error"]
+
+
+class TestAgentPolicy:
+    @pytest.mark.parametrize("terms,decision", [
+        ({"cost_usd": 5}, "accept"),
+        ({"cost_usd": 50}, "reject"),
+        ({"max_tokens": 200_000}, "reject"),
+        ({}, "accept"),
+    ])
+    def test_evaluate_proposal(self, alice, terms, decision):
+        assert alice.evaluate_proposal(terms)[0] == decision
+
+    def test_cleanup_pending(self, alice, bob):
+        alice.propose(bob.did, {}, "old")
+        alice.propose(bob.did, {}, "new")
+        assert alice.cleanup_pending(max_age_sec=3600) == 0
+        assert alice.cleanup_pending(max_age_sec=-1) == 2

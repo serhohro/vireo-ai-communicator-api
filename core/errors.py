@@ -7,12 +7,20 @@ class VireoError(Exception):
     """Base class for all Vireo errors."""
 
 
-class WireFormatError(VireoError):
+class ProtocolError(VireoError):
+    """Generic protocol-level failure (transport, peer, adapter)."""
+
+
+class ValidationError(VireoError, ValueError):
+    """Structurally invalid message, envelope, or contract."""
+
+
+class WireFormatError(VireoError, ValueError):
     """Malformed wire bytes."""
 
 
-class CanonicalizationError(VireoError):
-    """RFC 8785 canonicalization failure."""
+class CanonicalizationError(VireoError, ValueError):
+    """Payload cannot be canonicalized (RFC 8785 / Vireo profile)."""
 
 
 class CryptoError(VireoError):
@@ -39,5 +47,5 @@ class TrustError(VireoError):
     """Trust establishment failure."""
 
 
-class DIDError(VireoError):
+class DIDError(VireoError, ValueError):
     """DID resolution failure."""

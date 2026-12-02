@@ -4,6 +4,8 @@ Vireo WebSocket Transport
 WebSocket-based transport for real-time agent communication.
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -22,7 +24,6 @@ except ImportError:
     WebSocketClientProtocol = None
     WebSocketServerProtocol = None
 
-from core.protocol import Message
 
 logger = logging.getLogger(__name__)
 
@@ -418,7 +419,7 @@ class WebSocketTransport:
     async def _send_message(self, message: Any) -> bool:
         """Send a message."""
         # Format message
-        if isinstance(message, Message):
+        if hasattr(message, "to_dict"):
             data = message.to_dict()
         elif isinstance(message, dict):
             data = message
@@ -498,7 +499,7 @@ class WebSocketTransport:
             return False
         
         try:
-            if isinstance(message, Message):
+            if hasattr(message, "to_dict"):
                 data = message.to_dict()
             elif isinstance(message, dict):
                 data = message

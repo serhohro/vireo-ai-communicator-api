@@ -4,6 +4,8 @@ Vireo gRPC Transport
 gRPC-based transport for high-performance agent communication.
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -18,7 +20,6 @@ try:
 except ImportError:
     HAS_GRPC = False
 
-from core.protocol import Message
 
 logger = logging.getLogger(__name__)
 
@@ -276,7 +277,7 @@ class GRPCTransport:
             return False
         
         # Format message
-        if isinstance(message, Message):
+        if hasattr(message, "to_dict"):
             data = message.to_dict()
         elif isinstance(message, dict):
             data = message

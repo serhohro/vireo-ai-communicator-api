@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Vireo v3.3.0 - AI-to-AI Communication</title>
+    <title>Vireo - AI-to-AI Communication</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -268,7 +268,7 @@
     <div class="container">
 
         <header class="header">
-            <h1>🌿 Vireo <span>v3.3.0</span></h1>
+            <h1>🌿 Vireo <span id="hdr-version">…</span></h1>
             <p class="subtitle">AI-to-AI communication language with built-in Ed25519, DIDs, and contract lifecycle</p>
             <p class="subtitle" style="font-size:0.8em; color:#718096;">
                 Wire 0x0301 · Ed25519 + BLAKE2b-256 · RFC 8785 JCS · DIDs · Contract Lifecycle
@@ -286,11 +286,12 @@
         </header>
 
         <div class="status-bar">
-            <span class="status-item"><span class="dot green"></span> Server: <span id="server-status">Checking...</span></span>
-            <span class="status-item">🌐 Wire: 0x0301</span>
+            <span class="status-item"><span class="dot orange" id="server-dot"></span> Server: <span id="server-status">Checking...</span></span>
+            <span class="status-item">🌐 Wire: <span id="wire-version">…</span></span>
             <span class="status-item">🔐 Ed25519 + BLAKE2b-256</span>
-            <span class="status-item">✅ 32/32 Python · 19/19 Rust · 10/10 TypeScript</span>
-            <span class="status-item"><span class="badge green">v3.3.0</span></span>
+            <span class="status-item" id="tests-status" title="Last full pytest run on this checkout (from /api/v3/status)">🧪 Tests: …</span>
+            <span class="status-item" id="mode-status">…</span>
+            <span class="status-item" id="conformance-status" title="Shared conformance vectors, recomputed live by this server">🔁 Conformance: …</span>
         </div>
 
         <div class="nav-tabs">
@@ -311,10 +312,12 @@
 
         <div id="tab-autonomous" class="tab-content active">
             <div class="card">
-                <h3><span class="icon">🤖</span> Autonomous AI-to-AI Communication <span style="font-size:0.5em; color:#48bb78;">v3.3.0</span></h3>
+                <h3><span class="icon">🤖</span> Autonomous AI-to-AI Communication</h3>
                 <p style="color:#a0aec0; margin-bottom:15px;">
-                    Two AI agents negotiate and execute tasks autonomously.
-                    State machine + Ed25519 + nonce replay protection enforced.
+                    Two agents negotiate over real signed Vireo messages: every step is Ed25519-signed by the sender
+                    and checked by the receiver (signature, DID binding, nonce replay store, state machine).
+                    The executor's policy rejects proposals with cost &gt; 10 USD or max_tokens &gt; 100000;
+                    an accepted negotiation creates a contract you can execute and verify on the Contracts tab.
                 </p>
                 <div class="row">
                     <div>
@@ -348,6 +351,16 @@
                     <label class="label">📝 Task Description</label>
                     <textarea id="auto-task" rows="2">Create a neural network for MNIST classification with 2 layers</textarea>
                 </div>
+                <div class="row" style="margin-top:12px;">
+                    <div>
+                        <label class="label">🔢 Max tokens</label>
+                        <input type="number" id="auto-max-tokens" value="1000" min="0" />
+                    </div>
+                    <div>
+                        <label class="label">💶 Budget, cost_usd (&gt; 10 → executor sends REJECT)</label>
+                        <input type="number" id="auto-cost" value="2.5" min="0" step="0.5" />
+                    </div>
+                </div>
                 <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
                     <button class="btn btn-green" onclick="startAutonomous()">🚀 Start Negotiation</button>
                 </div>
@@ -359,7 +372,7 @@
 
         <div id="tab-agents" class="tab-content">
             <div class="card">
-                <h3><span class="icon">🧠</span> Agents Management <span style="font-size:0.5em; color:#63b3ed;">v3.3.0</span></h3>
+                <h3><span class="icon">🧠</span> Agents Management</h3>
                 <p style="color:#a0aec0; margin-bottom:15px;">Each agent gets a real Ed25519 keypair and DID.</p>
                 <div class="row">
                     <div>
@@ -386,7 +399,7 @@
 
         <div id="tab-contracts" class="tab-content">
             <div class="card">
-                <h3><span class="icon">📜</span> Contracts v3.3.0</h3>
+                <h3><span class="icon">📜</span> Contracts</h3>
                 <p style="color:#a0aec0; margin-bottom:15px;">
                     Create, execute, and verify contracts between agents.
                     State machine enforced: PROPOSE &rarr; NEGOTIATE &rarr; COMMIT &rarr; EXECUTE &rarr; VERIFY &rarr; DONE.
@@ -426,11 +439,12 @@
 
         <div id="tab-wire" class="tab-content">
             <div class="card">
-                <h3><span class="icon">🌐</span> Open Wire Protocol <span style="font-size:0.5em; color:#63b3ed;">v3.3.0</span></h3>
+                <h3><span class="icon">🌐</span> Open Wire Protocol</h3>
                 <p style="color:#a0aec0; margin-bottom:15px;">
                     Canonical binary protocol. 96-byte header + RFC 8785 JCS payload.
-                    Measured: <strong style="color:#48bb78;">up to 2.58x smaller</strong> than JSON for small messages.
-                    Serialization is 0.42x-0.90x slower than raw JSON, because canonicalization + BLAKE2b hashing are performed.
+                    Smaller than JSON for small messages; current encode/parse timings are in
+                    <code>benches/wire_perf/RESULTS.md</code> (<code>python -m benches.wire_perf.bench_hotpath</code>).
+                    Binary messages must carry <code>X-Vireo-Signature</code> and <code>X-Vireo-Sender-DID</code> headers.
                 </p>
                 <button class="btn btn-purple" onclick="getWireVersion()">📡 Get Protocol Version</button>
                 <div id="wire-result" class="result-box info" style="margin-top:15px;">
@@ -441,7 +455,7 @@
 
         <div id="tab-did" class="tab-content">
             <div class="card">
-                <h3><span class="icon">🔐</span> DIDs &amp; Trust Bootstrap <span style="font-size:0.5em; color:#9f7aea;">v3.3.0</span></h3>
+                <h3><span class="icon">🔐</span> DIDs &amp; Trust Bootstrap</h3>
                 <p style="color:#a0aec0; margin-bottom:15px;">
                     Decentralized Identifiers. Format: <code>did:vireo:&lt;base64url(BLAKE2b-256("agent:name"))&gt;</code>.
                     Ed25519 challenge-response trust bootstrap.
@@ -464,7 +478,7 @@
             <div class="card">
                 <h3><span class="icon">⚡</span> WASM Runtime <span style="font-size:0.5em; color:#ed8936;">planned future</span></h3>
                 <p style="color:#ed8936; margin-bottom:15px;">
-                    <strong>NOT IMPLEMENTED IN v3.3.0.</strong> WASM runtime is planned for future release. See ROADMAP.md.
+                    <strong>Not implemented.</strong> WASM runtime is planned for future release. See ROADMAP.md.
                 </p>
                 <div id="wasm-result" class="result-box warning" style="margin-top:15px;">
                     ⚠️ This feature is planned for a future release.
@@ -474,30 +488,26 @@
 
         <div id="tab-rust" class="tab-content">
             <div class="card">
-                <h3><span class="icon">🦀</span> Rust SDK <span style="font-size:0.5em; color:#48bb78;">implemented v3.2.0</span></h3>
-                <p style="color:#48bb78; margin-bottom:15px;">
-                    <strong>Rust SDK v3.2.0</strong> — Ed25519 + BLAKE2b-256 + RFC 8785 JCS. Byte-identical with Python and TypeScript. See sdk/rust/.
+                <h3><span class="icon">🦀</span> Rust SDK</h3>
+                <p style="color:#a0aec0; margin-bottom:15px;">
+                    Ed25519 + BLAKE2b-256 wire implementation in <code>sdk/rust/</code>.
+                    It is not run by this server; CI runs <code>cargo test --test test_vectors</code> on the vectors in
+                    <code>tests/conformance/vectors/</code>. Vectors in <code>vectors_pending/</code> exercise RFC 8785
+                    rules (UTF-16 key order, ECMAScript numbers, NFC) that the Rust SDK does not implement yet.
                 </p>
-                <div id="rust-result" class="result-box success" style="margin-top:15px;">
-                    ✅ Rust SDK v3.2.0 available. See sdk/rust/.
-                </div>
+                <div id="rust-result" class="result-box info" style="margin-top:15px;">Loading conformance status…</div>
             </div>
         </div>
 
         <div id="tab-typescript" class="tab-content">
             <div class="card">
-                <h3><span class="icon">🟦</span> TypeScript SDK <span style="font-size:0.5em; color:#48bb78;">implemented v3.3.0</span></h3>
-                <p style="color:#48bb78; margin-bottom:15px;">
-                    <strong>TypeScript SDK v3.3.0</strong> — Ed25519 + BLAKE2b-256 + RFC 8785 JCS.
-                    Byte-identical with Python and Rust.
+                <h3><span class="icon">🟦</span> TypeScript SDK</h3>
+                <p style="color:#a0aec0; margin-bottom:15px;">
+                    Ed25519 + BLAKE2b-256 + RFC 8785 (via <code>canonicalize</code>) in <code>sdk/typescript/</code>.
+                    Not run by this server; reproduce with <code>cd sdk/typescript &amp;&amp; npm test</code>.
+                    Known gap: no NFC normalization, which the pending vector requires.
                 </p>
-                <p style="color:#a0aec0;">
-                    Install: <code>npm install @vireo-ai/sdk</code>
-                    <br>Reproduce: <code>cd sdk/typescript && npm test</code>
-                </p>
-                <div id="typescript-result" class="result-box success" style="margin-top:15px;">
-                    ✅ TypeScript SDK v3.3.0 available. See sdk/typescript/.
-                </div>
+                <div id="typescript-result" class="result-box info" style="margin-top:15px;">Loading conformance status…</div>
             </div>
         </div>
 
@@ -505,7 +515,7 @@
             <div class="card">
                 <h3><span class="icon">🔌</span> MCP Integration <span style="font-size:0.5em; color:#ed8936;">planned future</span></h3>
                 <p style="color:#ed8936; margin-bottom:15px;">
-                    <strong>NOT IMPLEMENTED IN v3.3.0.</strong> MCP integration is planned for future release. See ROADMAP.md.
+                    <strong>Not implemented.</strong> MCP integration is planned for future release. See ROADMAP.md.
                 </p>
                 <div id="mcp-result" class="result-box warning" style="margin-top:15px;">
                     ⚠️ This feature is planned for a future release.
@@ -532,7 +542,7 @@
             <div class="card">
                 <h3><span class="icon">💬</span> AI Chat</h3>
                 <label class="label">📝 Message</label>
-                <input type="text" id="chat-message" value="What is Vireo v3.3.0?" />
+                <input type="text" id="chat-message" value="What is Vireo?" />
                 <label class="label" style="margin-top:10px;">🤖 Model</label>
                 <input type="text" id="chat-model" value="ollama" />
                 <button class="btn btn-green" onclick="sendChat()" style="margin-top:12px;">💬 Send</button>
@@ -545,7 +555,7 @@
         <div id="tab-docs" class="tab-content">
             <div class="card">
                 <h3><span class="icon">📚</span> Documentation</h3>
-                <p style="color:#a0aec0; margin-bottom:15px;">Vireo v3.3.0 API Documentation and Guides.</p>
+                <p style="color:#a0aec0; margin-bottom:15px;">Vireo API documentation and guides.</p>
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:15px;">
                     <div style="background:rgba(255,255,255,0.03); padding:15px; border-radius:10px; border-left:3px solid #48bb78;">
                         <strong style="color:#48bb78;">📄 README</strong>
@@ -571,9 +581,17 @@
 
         <div id="tab-security" class="tab-content">
             <div class="card">
-                <h3><span class="icon">🔐</span> Security v3.3.0</h3>
-                <p style="color:#a0aec0; margin-bottom:15px;">Real Ed25519 cryptography. No mocks.</p>
-                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <h3><span class="icon">🔐</span> Security</h3>
+                <p style="color:#a0aec0; margin-bottom:15px;">
+                    Real Ed25519 cryptography. These tools are demo endpoints: they generate keys on the server and
+                    accept a private key over HTTP — use them only on a local server.
+                </p>
+                <div id="security-config" class="result-box info" style="margin-bottom:15px;">Loading server security settings…</div>
+                <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:15px;">
+                    <input type="password" id="api-key-input" placeholder="API key (secure mode)" style="flex:1; min-width:220px;" autocomplete="off" />
+                    <button class="btn btn-blue" onclick="saveApiKey()">🔑 Use API key</button>
+                </div>
+                <div id="demo-tools" style="display:flex; gap:10px; flex-wrap:wrap;">
                     <button class="btn btn-green" onclick="generateKeys()">🔑 Generate Keys</button>
                     <button class="btn btn-orange" onclick="signMessageV3()">✍️ Sign Message</button>
                     <button class="btn btn-purple" onclick="verifySignature()">✅ Verify Signature</button>
@@ -586,7 +604,7 @@
 
         <footer class="footer">
             <p>
-                <strong>Vireo v3.3.0</strong> - AI-to-AI communication language with built-in Ed25519, DIDs, and contract lifecycle
+                <strong>Vireo <span id="footer-version"></span></strong> - AI-to-AI communication language with built-in Ed25519, DIDs, and contract lifecycle
             </p>
             <p style="margin-top:5px;">
                 <a href="https://github.com/serhohro/vireo-ai-communicator-api" target="_blank">GitHub</a> ·
@@ -622,26 +640,101 @@
             el.textContent = `${icons[type] || 'ℹ️'} ${message}`;
         }
 
+        // Secure mode: protected endpoints need an API key. It is kept in
+        // sessionStorage (cleared when the tab closes), never in localStorage.
+        function apiKey() { return sessionStorage.getItem('vireo_api_key') || ''; }
+
+        function saveApiKey() {
+            const v = document.getElementById('api-key-input').value.trim();
+            if (v) sessionStorage.setItem('vireo_api_key', v); else sessionStorage.removeItem('vireo_api_key');
+            document.getElementById('api-key-input').value = '';
+            showResult('security-result', v ? 'API key saved for this browser tab.' : 'API key cleared.', 'info');
+        }
+
         async function apiCall(url, options = {}) {
+            const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+            if (apiKey()) headers['X-API-Key'] = apiKey();
             try {
-                const response = await fetch(url, {
-                    ...options,
-                    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
-                });
-                return await response.json();
+                const response = await fetch(url, { ...options, headers });
+                const data = await response.json();
+                if (response.status === 401 && !data.error) data.error = 'authentication required';
+                return data;
             } catch (e) {
                 return { error: e.message };
             }
         }
 
-        async function checkServerStatus() {
+        function setText(id, text, color) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.textContent = text;
+            if (color) el.style.color = color;
+        }
+
+        // Everything in the status bar comes from the server; nothing is hard-coded.
+        async function loadStatus() {
+            let s;
             try {
-                const response = await fetch('/api/health');
-                const data = await response.json();
-                document.getElementById('server-status').textContent = data.version || 'Running';
+                const r = await fetch('/api/v3/status');
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                s = await r.json();
             } catch (e) {
-                document.getElementById('server-status').textContent = 'Offline';
+                setText('server-status', 'Offline', '#fc8181');
+                document.getElementById('server-dot').className = 'dot orange';
+                return;
             }
+            const srv = s.server;
+            document.getElementById('server-dot').className = 'dot green';
+            setText('server-status', `running · ${s.state.agents} agents · ${s.state.contracts} contracts · ${s.state.nonces_stored} nonces`);
+            setText('wire-version', srv.wire);
+            setText('hdr-version', `v${srv.version}`);
+            setText('footer-version', `v${srv.version} (protocol ${srv.protocol}, wire ${srv.wire})`);
+
+            const t = s.tests;
+            if (!t) {
+                setText('tests-status', '🧪 Tests: no full run recorded — run pytest', '#ed8936');
+            } else {
+                const when = (t.finished_at || '').replace('T', ' ').replace('+00:00', ' UTC');
+                setText('tests-status',
+                    `🧪 Tests: ${t.passed} passed · ${t.failed + t.errors} failed · ${t.skipped} skipped (${t.revision || '?'}, ${when})`,
+                    t.failed + t.errors ? '#fc8181' : '#48bb78');
+            }
+
+            const c = s.conformance;
+            const pending = c.rust.known_failing;
+            setText('conformance-status',
+                `🔁 Python ${c.python.passed}/${c.python.total} vectors · Rust/TS: not run here` +
+                (pending.length ? `, ${pending.length} pending` : ''),
+                c.python.passed === c.python.total ? (pending.length ? '#ed8936' : '#48bb78') : '#fc8181');
+
+            const sdkText = (name, info) => {
+                const lines = c.vectors.map(v =>
+                    `${v.id}: Python ${v.python.toUpperCase()} (live) · ${name}: ` +
+                    (v.pending ? 'KNOWN FAILING (pending)' : 'checked in CI, not run on this server'));
+                return lines.join('\n') + (info.conformant ? '' :
+                    `\n\n⚠️ ${name} is not RFC 8785-conformant on: ${info.known_failing.join(', ')}`);
+            };
+            showResult('rust-result', sdkText('Rust', c.rust), c.rust.conformant ? 'info' : 'warning');
+            showResult('typescript-result', sdkText('TypeScript', c.typescript), c.typescript.conformant ? 'info' : 'warning');
+
+            const sec = s.security;
+            setText('mode-status', sec.mode === 'secure' ? '🔒 secure mode' : '🧪 demo mode',
+                    sec.mode === 'secure' ? '#48bb78' : '#ed8936');
+            document.getElementById('demo-tools').style.display = sec.demo_endpoints_enabled ? '' : 'none';
+            showResult('security-config',
+                `Mode: ${sec.mode}` + (sec.mode === 'secure'
+                    ? ' — API key required for changes; demo key tools disabled; private keys never returned'
+                    : ' — local demo: no API keys, demo key tools enabled') + '\n' +
+                `API keys configured: ${sec.api_keys_configured ? 'yes' : 'no'}` +
+                (sec.mode === 'secure' && !sec.api_keys_configured ? ' (create one: python -m api.auth create --label admin)' : '') + '\n' +
+                `Server key store: ${sec.keystore_encrypted ? 'encrypted (Argon2id + XSalsa20-Poly1305)' : 'plaintext (demo only)'}\n` +
+                `Bind host: ${sec.bind_host}\n` +
+                `Nonce store durability: ${sec.nonce_sync}` +
+                (sec.nonce_sync === 'NORMAL' ? ' (an OS crash may drop the last few nonces; FULL = fsync per message)' : '') + '\n' +
+                `Unsigned binary messages: ${sec.unsigned_wire_allowed ? 'ALLOWED (legacy mode)' : 'rejected (X-Vireo-Signature required)'}\n` +
+                `Cross-origin (CORS): ${sec.cors_origins.length ? sec.cors_origins.join(', ') : 'disabled (same-origin only)'}\n` +
+                `Max request body: ${sec.max_request_bytes} bytes`,
+                sec.unsigned_wire_allowed ? 'warning' : 'info');
         }
 
         async function startAutonomous() {
@@ -655,29 +748,71 @@
                 return;
             }
 
-            showResult('auto-result', '🚀 Starting autonomous negotiation...', 'info');
+            const terms = {
+                max_tokens: parseInt(document.getElementById('auto-max-tokens').value, 10) || 0,
+                cost_usd: parseFloat(document.getElementById('auto-cost').value) || 0,
+                timeout_sec: 30
+            };
 
-            try {
-                await apiCall('/api/v3/agent/register', {
-                    method: 'POST',
-                    body: JSON.stringify({ id: agentA, name: agentA })
-                });
-                await apiCall('/api/v3/agent/register', {
-                    method: 'POST',
-                    body: JSON.stringify({ id: agentB, name: agentB })
-                });
+            showResult('auto-result', '🚀 Starting autonomous negotiation... (an LLM decision can take 10-60 s)', 'info');
 
-                const data = await apiCall(`/api/llm/agent/${agentA}/auto_negotiate`, {
+            // Register both agents (409 = already registered, which is fine).
+            for (const id of [agentA, agentB]) {
+                const reg = await apiCall('/api/v3/agent/register', {
                     method: 'POST',
-                    body: JSON.stringify({ recipient: agentB, task, provider })
+                    body: JSON.stringify({ id, name: id })
                 });
-
-                let output = '✅ Autonomous negotiation complete!\n\n';
-                output += JSON.stringify(data, null, 2);
-                showResult('auto-result', output, 'success');
-            } catch (e) {
-                showResult('auto-result', `❌ Error: ${e.message}`, 'error');
+                if (reg.error && !/already registered/.test(reg.error)) {
+                    return showResult('auto-result', `Registration of ${id} failed: ${reg.error}`, 'error');
+                }
             }
+
+            const data = await apiCall(`/api/llm/agent/${encodeURIComponent(agentA)}/auto_negotiate`, {
+                method: 'POST',
+                body: JSON.stringify({ recipient: agentB, task, provider, terms })
+            });
+            if (data.error) {
+                let msg = `Negotiation failed: ${data.error}`;
+                if (data.transcript) msg += '\n\n' + formatTranscript(data.transcript);
+                return showResult('auto-result', msg, 'error');
+            }
+
+            const committed = data.outcome === 'committed';
+            let out = committed
+                ? `Negotiation COMMITTED — contract ${data.contract_id}\n`
+                : `Negotiation REJECTED by ${data.recipient}: ${data.reason}\n`;
+            out += `Final states: ${Object.entries(data.final_states).map(([k, v]) => `${k}=${v}`).join(', ')}\n\n`;
+            out += formatTranscript(data.transcript) + '\n';
+            const rc = data.replay_check;
+            out += `\n🛡️ Replay check: re-delivering step ${rc.redelivered_step} → ` +
+                   (rc.accepted ? 'ACCEPTED (replay protection FAILED!)' : `rejected (${rc.error})`);
+            const llm = data.llm;
+            if (data.decision_source === 'llm') {
+                out += `\n🧠 Decided by LLM: ${llm.provider} / ${llm.model} (${llm.latency_ms} ms, ` +
+                       `${llm.input_tokens}+${llm.output_tokens} tokens) → ${data.executor_decision}: ${data.reason}`;
+            } else {
+                const why = llm.skipped || llm.fallback_reason || llm.note || 'no provider selected';
+                out += `\n📏 Decided by deterministic policy (${why})`;
+            }
+            if (data.executor_decision === 'counter') {
+                out += `\n↔️ Counter-offer: ${JSON.stringify(data.counter_terms)}`;
+            }
+            out += `\n🔒 Hard limits always enforced: cost_usd ≤ ${llm.limits.max_cost_usd}, max_tokens ≤ ${llm.limits.max_tokens}`;
+            if (committed) {
+                out += `\n\n➡️ Contracts tab: Execute / Verify ${data.contract_id}`;
+                document.getElementById('execute-contract-id').value = data.contract_id;
+            }
+            showResult('auto-result', out, committed ? 'success' : 'warning');
+            loadStatus();
+        }
+
+        function formatTranscript(steps) {
+            return steps.map(s =>
+                `#${s.step} ${s.from} → ${s.to}  ${s.intent.padEnd(9)} ` +
+                `${s.verified ? '✔ verified' : '✘ REFUSED: ' + s.error}\n` +
+                `    nonce ${s.nonce}  sig ${s.signature.slice(0, 16)}…  wire_hash ${s.wire_hash.slice(0, 16)}…\n` +
+                `    states: sender=${s.sender_state} receiver=${s.receiver_state}  payload ${JSON.stringify(s.payload)}`
+            ).join('\n');
         }
 
         async function registerAgentV3(prefix) {
@@ -844,7 +979,7 @@
         }
 
         async function signMessageV3() {
-            const message = prompt('Enter message to sign:', 'Hello Vireo v3.3.0');
+            const message = prompt('Enter message to sign:', 'Hello Vireo');
             if (!message) return;
             const priv = prompt('Paste private_key_hex:');
             if (!priv) return;
@@ -862,7 +997,7 @@
         async function verifySignature() {
             const pub = prompt('Paste public_key_hex:');
             if (!pub) return;
-            const message = prompt('Enter message:', 'Hello Vireo v3.3.0');
+            const message = prompt('Enter message:', 'Hello Vireo');
             if (!message) return;
             const sig = prompt('Paste signature_hex:');
             if (!sig) return;
@@ -877,9 +1012,24 @@
             }
         }
 
-        checkServerStatus();
-        console.log('Vireo v3.3.0 Web Interface loaded.');
-        setInterval(checkServerStatus, 30000);
+        // Mark which providers can really be called (key set / Ollama reachable).
+        async function annotateProviders() {
+            const data = await apiCall('/api/providers');
+            const ready = {};
+            (data.providers || []).forEach(p => { ready[p.id] = p; });
+            document.querySelectorAll('#auto-provider option').forEach(opt => {
+                const p = ready[opt.value];
+                if (!p) return;
+                opt.textContent = opt.textContent.replace(/ — (ready|no key|offline).*$/, '') +
+                    (p.configured ? ` — ready${p.model ? ' (' + p.model + ')' : ''}` : (p.requires_key ? ' — no key → policy' : ' — offline → policy'));
+            });
+            const firstReady = [...document.querySelectorAll('#auto-provider option')].find(o => (ready[o.value] || {}).configured);
+            if (firstReady) document.getElementById('auto-provider').value = firstReady.value;
+        }
+
+        loadStatus();
+        annotateProviders();
+        setInterval(loadStatus, 30000);
     </script>
 
 </body>

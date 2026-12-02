@@ -1,305 +1,83 @@
-# Vireo v3.0.0 — Contract Unit Tests
+"""Unit tests for protocol.contract (resource-invariant contracts)."""
 
 import pytest
-import json
-from core.types import Contract
+
+from protocol.contract import (
+    Contract,
+    Proposal,
+    create_contract_with_limits,
+    create_default_contract,
+    create_multisig_contract,
+)
 
 
 class TestContract:
-    """Unit tests for Contract."""
-    
-    def test_contract_creation(self):
-        """Test contract creation."""
-        contract = Contract(
-            name="TestContract",
-            version="3.0.0",
-            terms={
-                "max_tokens": 1000,
-                "timeout_sec": 30,
-                "verify_timeout_sec": 15,
-                "max_rounds": 3
-            },
-            conditions=[
-                {"type": "balance", "min": 1000},
-                {"type": "capability", "requires": ["chat", "execute"]}
-            ],
-            obligations=[
-                {"action": "execute_task", "deadline": "2026-09-10T00:00:00Z"}
-            ],
-            penalties=[
-                {"type": "fine", "amount": 100}
-            ]
+    def test_defaults(self):
+        c = Contract()
+        assert c.max_tokens is None
+        assert c.required_approvals == 1
+        assert c.contract_id.startswith("contract-")
+        assert c.validate({"tokens": 10**9}) == (True, None)
+
+    @pytest.mark.parametrize("field,limit,key,value,msg", [
+        ("max_tokens", 100, "tokens", 101, "Token limit"),
+        ("max_cost_usd", 1.0, "cost", 1.5, "Cost limit"),
+        ("timeout_sec", 30, "estimated_time_sec", 31, "Time limit"),
+        ("max_rounds", 3, "rounds", 4, "Round limit"),
+        ("max_memory_mb", 512, "memory_mb", 513, "Memory limit"),
+    ])
+    def test_limits(self, field, limit, key, value, msg):
+        c = Contract(**{field: limit})
+        assert c.validate({key: limit}) == (True, None)
+        ok, err = c.validate({key: value})
+        assert not ok and msg in err
+
+    def test_zero_limit_is_enforced(self):
+        ok, _ = Contract(max_tokens=0).validate({"tokens": 1})
+        assert not ok
+
+    def test_allowed_actions(self):
+        c = Contract(allowed_actions=["predict"])
+        assert c.validate({"action": "predict"})[0]
+        assert not c.validate({"action": "rm -rf"})[0]
+
+    def test_multisig(self):
+        c = Contract(required_approvals=2)
+        assert not c.validate({"approvals": 1})[0]
+        assert c.validate({"approvals": 2})[0]
+        c.sign("alice", "sig-a")
+        assert c.is_signed_by("alice") and not c.is_fully_signed()
+        c.sign("bob", "sig-b")
+        assert c.get_signed_count() == 2 and c.is_fully_signed()
+
+    def test_json_roundtrip(self):
+        c = Contract(max_tokens=10, allowed_actions=["a"], condition="x > 1")
+        c.sign("alice", "sig")
+        restored = Contract.from_json(c.to_json())
+        assert restored.to_dict() == c.to_dict()
+
+
+class TestProposal:
+    def test_validates_against_contract(self):
+        p = Proposal(
+            id="p1", sender="a", recipient="b", task="predict cats",
+            code="x" * 40, reasoning="", contract=create_default_contract(),
         )
-        
-        assert contract.name == "TestContract"
-        assert contract.version == "3.0.0"
-        assert contract.terms["max_tokens"] == 1000
-        assert contract.terms["timeout_sec"] == 30
-        assert len(contract.conditions) == 2
-        assert len(contract.obligations) == 1
-        assert len(contract.penalties) == 1
-    
-    def test_contract_validation_valid(self):
-        """Test contract validation with valid contract."""
-        contract = Contract(
-            name="ValidContract",
-            version="3.0.0",
-            terms={"max_tokens": 1000},
-            conditions=[{"type": "test"}],
-            obligations=[{"action": "test"}],
-            penalties=[{"type": "test"}]
+        assert p.to_proposal_dict()["action"] == "predict"
+        assert p.is_valid()
+
+    def test_disallowed_action(self):
+        p = Proposal(
+            id="p1", sender="a", recipient="b", task="delete everything",
+            code="", reasoning="", contract=create_default_contract(),
         )
-        
-        assert contract.validate() is True
-    
-    def test_contract_validation_empty_name(self):
-        """Test contract validation with empty name."""
-        contract = Contract(
-            name="",
-            version="3.0.0",
-            terms={"max_tokens": 1000},
-            conditions=[],
-            obligations=[],
-            penalties=[]
-        )
-        
-        assert contract.validate() is False
-    
-    def test_contract_validation_empty_version(self):
-        """Test contract validation with empty version."""
-        contract = Contract(
-            name="TestContract",
-            version="",
-            terms={"max_tokens": 1000},
-            conditions=[],
-            obligations=[],
-            penalties=[]
-        )
-        
-        assert contract.validate() is False
-    
-    def test_contract_validation_empty_terms(self):
-        """Test contract validation with empty terms."""
-        contract = Contract(
-            name="TestContract",
-            version="3.0.0",
-            terms={},
-            conditions=[],
-            obligations=[],
-            penalties=[]
-        )
-        
-        assert contract.validate() is False
-    
-    def test_contract_validation_null_conditions(self):
-        """Test contract validation with null conditions."""
-        contract = Contract(
-            name="TestContract",
-            version="3.0.0",
-            terms={"max_tokens": 1000},
-            conditions=None,
-            obligations=[],
-            penalties=[]
-        )
-        
-        assert contract.validate() is False
-    
-    def test_contract_terms_access(self):
-        """Test contract terms access."""
-        contract = Contract(
-            name="TestContract",
-            version="3.0.0",
-            terms={"max_tokens": 1000, "timeout_sec": 30},
-            conditions=[],
-            obligations=[],
-            penalties=[]
-        )
-        
-        assert contract.terms.get("max_tokens") == 1000
-        assert contract.terms.get("timeout_sec") == 30
-        assert contract.terms.get("nonexistent") is None
-    
-    def test_contract_conditions(self):
-        """Test contract conditions."""
-        contract = Contract(
-            name="TestContract",
-            version="3.0.0",
-            terms={"max_tokens": 1000},
-            conditions=[
-                {"type": "balance", "min": 1000},
-                {"type": "capability", "requires": ["chat"]}
-            ],
-            obligations=[],
-            penalties=[]
-        )
-        
-        assert len(contract.conditions) == 2
-        assert contract.conditions[0]["type"] == "balance"
-        assert contract.conditions[0]["min"] == 1000
-        assert contract.conditions[1]["type"] == "capability"
-        assert "chat" in contract.conditions[1]["requires"]
-    
-    def test_contract_obligations(self):
-        """Test contract obligations."""
-        contract = Contract(
-            name="TestContract",
-            version="3.0.0",
-            terms={"max_tokens": 1000},
-            conditions=[],
-            obligations=[
-                {"action": "execute_task", "deadline": "2026-09-10T00:00:00Z"},
-                {"action": "verify_result", "deadline": "2026-09-11T00:00:00Z"}
-            ],
-            penalties=[]
-        )
-        
-        assert len(contract.obligations) == 2
-        assert contract.obligations[0]["action"] == "execute_task"
-        assert contract.obligations[1]["action"] == "verify_result"
-    
-    def test_contract_penalties(self):
-        """Test contract penalties."""
-        contract = Contract(
-            name="TestContract",
-            version="3.0.0",
-            terms={"max_tokens": 1000},
-            conditions=[],
-            obligations=[],
-            penalties=[
-                {"type": "fine", "amount": 100},
-                {"type": "reputation", "deduction": 10}
-            ]
-        )
-        
-        assert len(contract.penalties) == 2
-        assert contract.penalties[0]["type"] == "fine"
-        assert contract.penalties[0]["amount"] == 100
-        assert contract.penalties[1]["type"] == "reputation"
-    
-    def test_contract_serialization(self):
-        """Test contract serialization to dict."""
-        contract = Contract(
-            name="TestContract",
-            version="3.0.0",
-            terms={"max_tokens": 1000},
-            conditions=[{"type": "test"}],
-            obligations=[{"action": "test"}],
-            penalties=[{"type": "test"}]
-        )
-        
-        # Convert to dict manually (dataclass already has it)
-        data = {
-            "name": contract.name,
-            "version": contract.version,
-            "terms": contract.terms,
-            "conditions": contract.conditions,
-            "obligations": contract.obligations,
-            "penalties": contract.penalties
-        }
-        
-        assert data["name"] == "TestContract"
-        assert data["version"] == "3.0.0"
-        assert data["terms"]["max_tokens"] == 1000
-    
-    def test_contract_to_json(self):
-        """Test contract serialization to JSON."""
-        import json
-        contract = Contract(
-            name="TestContract",
-            version="3.0.0",
-            terms={"max_tokens": 1000},
-            conditions=[{"type": "test"}],
-            obligations=[{"action": "test"}],
-            penalties=[{"type": "test"}]
-        )
-        
-        data = {
-            "name": contract.name,
-            "version": contract.version,
-            "terms": contract.terms,
-            "conditions": contract.conditions,
-            "obligations": contract.obligations,
-            "penalties": contract.penalties
-        }
-        
-        json_str = json.dumps(data)
-        assert isinstance(json_str, str)
-        
-        # Deserialize
-        parsed = json.loads(json_str)
-        assert parsed["name"] == "TestContract"
-        assert parsed["terms"]["max_tokens"] == 1000
-    
-    def test_contract_from_dict(self):
-        """Test contract creation from dict."""
-        data = {
-            "name": "TestContract",
-            "version": "3.0.0",
-            "terms": {"max_tokens": 1000},
-            "conditions": [{"type": "test"}],
-            "obligations": [{"action": "test"}],
-            "penalties": [{"type": "test"}]
-        }
-        
-        contract = Contract(
-            name=data["name"],
-            version=data["version"],
-            terms=data["terms"],
-            conditions=data["conditions"],
-            obligations=data["obligations"],
-            penalties=data["penalties"]
-        )
-        
-        assert contract.name == "TestContract"
-        assert contract.version == "3.0.0"
-        assert contract.terms["max_tokens"] == 1000
-    
-    def test_contract_with_complex_terms(self):
-        """Test contract with complex terms."""
-        contract = Contract(
-            name="ComplexContract",
-            version="3.0.0",
-            terms={
-                "max_tokens": 2000,
-                "timeout_sec": 60,
-                "verify_timeout_sec": 30,
-                "max_rounds": 5,
-                "budget": 1000.50,
-                "priority": "high"
-            },
-            conditions=[
-                {"type": "balance", "min": 5000},
-                {"type": "capability", "requires": ["chat", "execute", "verify"]}
-            ],
-            obligations=[
-                {"action": "execute_task", "deadline": "2026-09-10T00:00:00Z"},
-                {"action": "submit_report", "deadline": "2026-09-11T00:00:00Z"}
-            ],
-            penalties=[
-                {"type": "fine", "amount": 500},
-                {"type": "reputation", "deduction": 20}
-            ]
-        )
-        
-        assert contract.name == "ComplexContract"
-        assert contract.terms["max_tokens"] == 2000
-        assert contract.terms["timeout_sec"] == 60
-        assert contract.terms["budget"] == 1000.50
-        assert len(contract.conditions) == 2
-        assert len(contract.obligations) == 2
-        assert len(contract.penalties) == 2
-    
-    def test_contract_minimal(self):
-        """Test contract with minimal required fields."""
-        contract = Contract(
-            name="MinimalContract",
-            version="1.0.0",
-            terms={"key": "value"},
-            conditions=[],
-            obligations=[],
-            penalties=[]
-        )
-        
-        assert contract.validate() is True
-        assert contract.name == "MinimalContract"
-        assert contract.terms["key"] == "value"
+        assert not p.is_valid()
+
+
+class TestFactories:
+    def test_with_limits(self):
+        c = create_contract_with_limits(max_tokens=5, allowed_actions=["x"])
+        assert c.max_tokens == 5 and c.allowed_actions == ["x"]
+
+    def test_multisig_factory(self):
+        assert create_multisig_contract(required_approvals=3).required_approvals == 3

@@ -58,10 +58,6 @@ def did_hash(did_string: str) -> bytes:
     return blake2b_256(did_string.encode("utf-8"))
 
 
-# Backward-compat aliases
-hash_bytes = blake2b_256
-hash_payload = payload_hash
-
 
 __all__ = [
     "DIGEST_SIZE",
@@ -69,6 +65,4 @@ __all__ = [
     "payload_hash",
     "wire_hash",
     "did_hash",
-    "hash_bytes",
-    "hash_payload",
 ]

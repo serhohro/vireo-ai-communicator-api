@@ -15,15 +15,44 @@ import json
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from core.config import config
-from core.crypto.hashing import blake2b_256, did_hash
+from core.errors import DIDError
+from core.crypto.blake2b import blake2b_256, did_hash
 
 
 _REGISTRY: dict[str, dict] = {}
 _REGISTRY_LOCK = threading.Lock()
 _LOADED = False
+
+
+class ParsedDID(NamedTuple):
+    scheme: str       # always "did"
+    method: str       # e.g. "vireo"
+    identifier: str   # method-specific id (may itself contain ':')
+
+
+def parse_did(did: str) -> ParsedDID:
+    """
+    Split a DID string into (scheme, method, identifier).
+
+    Raises:
+        ValueError: if ``did`` is not of the form ``did:<method>:<id>``.
+    """
+    if not isinstance(did, str):
+        raise ValueError(f"DID must be str, got {type(did).__name__}")
+    parts = did.split(":", 2)
+    if len(parts) != 3 or parts[0] != "did" or not parts[1] or not parts[2]:
+        raise ValueError(f"Malformed DID: {did!r}")
+    return ParsedDID(*parts)
+
+
+def is_vireo_did(did: str) -> bool:
+    try:
+        return parse_did(did).method == "vireo"
+    except ValueError:
+        return False
 
 
 def make_did(name: str) -> str:
@@ -63,16 +92,32 @@ def register_did(
     public_key_hex: str,
     name: str = "",
     endpoint: str = "",
+    *,
+    replace_key: bool = False,
 ) -> dict:
-    """Register or update a DID entry."""
+    """
+    Register a DID, or update the metadata of one already bound to the same key.
+
+    DIDs are derived deterministically from names, so silently accepting a new
+    key for an existing DID would let anyone take over another agent's
+    identity. Rebinding a DID to a different key requires ``replace_key=True``
+    (key rotation by a trusted caller).
+
+    Raises:
+        DIDError: ``did`` is already registered with a different public key.
+    """
     _load_registry()
     with _REGISTRY_LOCK:
+        existing = _REGISTRY.get(did)
+        if (existing and not replace_key
+                and existing.get("public_key_hex", "").lower() != public_key_hex.lower()):
+            raise DIDError(f"{did} is already registered with a different public key")
         _REGISTRY[did] = {
             "did": did,
             "name": name,
             "public_key_hex": public_key_hex,
             "endpoint": endpoint,
-            "registered_at": int(time.time() * 1000),
+            "registered_at": existing.get("registered_at") if existing else int(time.time() * 1000),
         }
         _save_registry()
         return _REGISTRY[did]

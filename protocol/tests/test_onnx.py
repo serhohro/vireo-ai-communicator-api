@@ -12,7 +12,7 @@ import json
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from src.onnx.export import export_to_onnx, export_to_onnx_string
-from src.onnx.import import import_from_onnx, import_from_onnx_string
+from src.onnx.importer import import_from_onnx, import_from_onnx_string
 
 
 def print_test_header(name):

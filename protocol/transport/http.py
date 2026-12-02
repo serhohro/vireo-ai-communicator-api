@@ -4,6 +4,8 @@ Vireo HTTP Transport
 HTTP-based transport for agent communication.
 """
 
+from __future__ import annotations
+
 import aiohttp
 import asyncio
 import json
@@ -12,8 +14,8 @@ from dataclasses import dataclass, field
 from typing import Dict, Any, Optional, List, Callable, Awaitable
 from datetime import datetime
 from aiohttp import web
+from core.version import __version__
 
-from core.protocol import Message
 
 logger = logging.getLogger(__name__)
 
@@ -211,7 +213,7 @@ class HTTPTransport:
         """Health check handler."""
         return web.json_response({
             "status": "healthy",
-            "version": "3.0.0",
+            "version": __version__,
             "timestamp": datetime.now().isoformat(),
         })
     
@@ -387,7 +389,7 @@ class HTTPTransport:
             return None
         
         # Format message
-        if isinstance(message, Message):
+        if hasattr(message, "to_dict"):
             data = message.to_dict()
         elif isinstance(message, dict):
             data = message

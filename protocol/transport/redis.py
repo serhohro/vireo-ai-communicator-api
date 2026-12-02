@@ -4,6 +4,8 @@ Vireo Redis Transport
 Redis-based transport for agent communication using pub/sub and queues.
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -19,7 +21,6 @@ except ImportError:
     HAS_REDIS = False
     Redis = None
 
-from core.protocol import Message
 
 logger = logging.getLogger(__name__)
 
@@ -206,7 +207,7 @@ class RedisTransport:
             full_channel = f"{self.config.channel_prefix}{channel}"
             
             # Format message
-            if isinstance(message, Message):
+            if hasattr(message, "to_dict"):
                 data = message.to_dict()
             elif isinstance(message, dict):
                 data = message
@@ -252,7 +253,7 @@ class RedisTransport:
             full_queue = f"{self.config.queue_prefix}{queue}"
             
             # Format message
-            if isinstance(message, Message):
+            if hasattr(message, "to_dict"):
                 data = message.to_dict()
             elif isinstance(message, dict):
                 data = message

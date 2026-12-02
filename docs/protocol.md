@@ -138,48 +138,31 @@ cancel	"отменяю ранее принятое обязательство"
 negotiate	"предлагаю изменить условия"
 query_capabilities	"что ты умеешь?"
 inform_capabilities	"вот список моих возможностей"
-⚙️ Машина станів діалогу
+⚙️ Машина станів протоколу (v3.1)
 text
-NEW → PROPOSED → COMMITTED → RUNNING → DONE
-        │            │           │
-        ├→ REJECTED  ├→ CANCELLED├→ FAILED
-        ├→ TIMEOUT               ├→ TIMEOUT
-        └→ CANCELLED             └→ CANCELLED
-Каждый conversation_id имеет собственное состояние. Недопустимые переходы
-(например, NEW → RUNNING в обход PROPOSED/COMMITTED) выбрасывают
-InvalidTransition — это гарантирует, что оба агента следуют одному и тому
-же протоколу переговоров, а не произвольному обмену сообщениями.
+DISCOVER → PROPOSE ⇄ NEGOTIATE → COMMIT → EXECUTE → VERIFY → DONE
+              │          │          │         │         │
+              ├→ REJECTED├→ REJECTED└→ CANCELLED└→ FAILED ├→ ESCALATED → NEGOTIATE / DONE
+              └→ TIMEOUT └→ TIMEOUT                       └→ NEGOTIATE
+Єдина реалізація — core.protocol.state.VireoStateMachine. Недопустимі
+переходи (наприклад, PROPOSE → COMMIT в обхід NEGOTIATE) викидають
+core.errors.IllegalTransitionError. Інтент повідомлення відображається на
+стан через core.protocol.state.state_for_intent (REJECT → REJECTED).
 
 🔐 Довіра та безпека
-HMAC Signatures
+Усі примітиви — у core; див. docs/crypto.md.
 python
-from protocol import trust
+from core.protocol.verification import verify_vireo_signature
+from core.protocol.nonce_manager import NonceManager
 
-# Sign message
-trust.attach_signature(message, secret)
+result = verify_vireo_signature(message_dict)   # Ed25519 + прив'язка sender_did_hash
+ok, err = NonceManager().check_and_store(nonce, sender_hash, timestamp_ms)
 
-# Verify signature
-is_valid = trust.verify(message, secret)
-Nonce Protection (Replay Attacks)
-python
-from protocol.trust import NonceManager
-
-manager = NonceManager(ttl=60)
-nonce, timestamp = manager.generate()
-is_valid = manager.validate(nonce, timestamp)
-Permissions & Identity (в розробці)
-python
-# Планований синтаксис
-agent WeatherAgent {
-    identity: "did:key:z6Mkha..."
-    public_key: "0x1234..."
-    permissions: ["read", "execute"]
-}
 🧪 Демонстрації
 1. Базове демо (ручне керування) ✅
 bash
-python protocol/examples/two_agent_demo.py
-Людина керує агентами через код. Показує роботу протоколу.
+python -m protocol.examples.crypto_demo
+Підпис, DID, перевірка повідомлення, захист від replay — усе через core.
 
 2. Автономне демо з LLM ✅
 bash
@@ -187,10 +170,12 @@ python protocol/examples/llm_agent_demo.py
 Агенти використовують LLM (Ollama, Claude, GPT-4, Gemini, Mistral) для прийняття рішень.
 Статус: ✅ Працює з 5+ провайдерами.
 
-3. Multi-Agent демо з ролями ✅
+3. Автономні переговори двох агентів (веб-інтерфейс) ✅
 bash
-python protocol/examples/multi_agent_demo.py
-Master Agent координує 8 спеціалізованих агентів.
+python -m api.server   # потім http://localhost:5000/ → вкладка Autonomous
+Кожен крок — підписане повідомлення Ed25519; рішення приймає LLM (Ollama, Claude, …)
+або детермінована політика; жорсткі ліміти (10 USD / 100000 токенів) діють завжди.
+(Колишнє multi_agent_demo.py перенесено в archive/ — див. archive/README.md.)
 
 4. MCP демо 🆕
 bash
@@ -199,10 +184,10 @@ python protocol/examples/mcp_demo.py
 
 📊 Порівняння Vireo vs MCP vs A2A
 Характеристика	Vireo	MCP (Anthropic)	A2A (Google)
-Власна мова	✅ Так	❌ Ні	❌ Ні
+Власна мова	⏸ В архіві (archive/language)	❌ Ні	❌ Ні
 Протокол	✅ Так	✅ Так	✅ Так
-Runtime	✅ Так	❌ Ні	❌ Ні
-Тензори + Autodiff	✅ Так	❌ Ні	❌ Ні
+Runtime	⏸ В архіві (archive/runtime)	❌ Ні	❌ Ні
+Тензори + Autodiff	⏸ В архіві (archive/runtime)	❌ Ні	❌ Ні
 Відкритий код	✅ Так	✅ Так	❌ Ні
 Безкоштовний	✅ Так	✅ Так	❌ Ні
 Локальне виконання	✅ Так (Ollama)	⚠️ Частково	❌ Ні

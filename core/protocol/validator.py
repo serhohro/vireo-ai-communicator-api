@@ -2,8 +2,10 @@
 Vireo Envelope Validator v3.1.
 """
 
-from core.config import config
+from core.crypto.canonical import INTENT
 
+
+BINARY_FIELDS = ("nonce", "sender_did_hash", "recipient_did_hash")
 
 REQUIRED_FIELDS = (
     "intent", "timestamp_ms", "nonce",
@@ -22,9 +24,12 @@ def validate_envelope(envelope: dict) -> tuple[bool, str | None]:
 
     if not isinstance(envelope["intent"], str):
         return False, "intent must be str"
+    if envelope["intent"] not in INTENT:
+        return False, f"unknown intent: {envelope['intent']}"
 
-    if not isinstance(envelope["timestamp_ms"], int):
-        return False, "timestamp_ms must be int"
+    ts = envelope["timestamp_ms"]
+    if not isinstance(ts, int) or isinstance(ts, bool) or ts < 0:
+        return False, "timestamp_ms must be a non-negative int"
 
     nonce = envelope["nonce"]
     if not isinstance(nonce, (bytes, bytearray)) or len(nonce) != 16:
@@ -38,3 +43,28 @@ def validate_envelope(envelope: dict) -> tuple[bool, str | None]:
         return False, "payload must be dict"
 
     return True, None
+
+
+def decode_envelope(envelope: dict) -> dict:
+    """
+    Return a copy of ``envelope`` with hex-encoded binary fields decoded.
+
+    The JSON form of an envelope (as produced by ``Agent.send`` or
+    ``VireoMessage.to_dict``) carries ``nonce`` and the DID hashes as hex
+    strings; canonicalization needs raw bytes. Already-binary fields are left
+    untouched, so this is safe to call on either form.
+
+    Raises:
+        ValueError: if a string field is not valid hex.
+    """
+    if not isinstance(envelope, dict):
+        return envelope
+    out = dict(envelope)
+    for f in BINARY_FIELDS:
+        v = out.get(f)
+        if isinstance(v, str):
+            try:
+                out[f] = bytes.fromhex(v)
+            except ValueError:
+                raise ValueError(f"{f} is not valid hex") from None
+    return out

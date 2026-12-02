@@ -11,7 +11,7 @@ Provides:
 """
 
 from .export import export_to_onnx
-from .import import import_from_onnx
+from .importer import import_from_onnx
 
 __all__ = [
     "export_to_onnx",

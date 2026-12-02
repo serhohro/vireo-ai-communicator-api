@@ -1,69 +1,19 @@
-#!/bin/bash
-# [file name]: scripts/test.sh
-# ============================================================
-# VIREO TEST SCRIPT (Linux/macOS)
-# ============================================================
+#!/usr/bin/env bash
+# Run the Vireo Python test suite (same as CI).
+#   scripts/test.sh            full suite
+#   scripts/test.sh -k crypto  any extra pytest arguments are passed through
+# Opt-in suites: VIREO_INTEGRATION=1 (Redis/WS/gRPC), VIREO_INTEROP=1 (Rust/TS),
+# VIREO_LLM_TESTS=1 (live LLM, see tests/llm/).
+set -euo pipefail
+cd "$(dirname "$0")/.."
 
-set -e
+python3 -c "import pytest" 2>/dev/null || pip3 install -r requirements.txt
 
-echo "🧪 Vireo Test Script"
-echo "========================================"
-echo ""
+echo "== full suite"
+python3 -m pytest -q "$@"
 
-# Перевірка Python
-if ! command -v python3 &> /dev/null; then
-    echo "❌ Python3 not found!"
-    exit 1
-fi
+echo "== wire/crypto tests with asserts stripped (python -O)"
+python3 -O -m pytest -q tests/unit tests/conformance tests/interop
 
-echo "✅ Python found: $(python3 --version)"
-
-# Перевірка pytest
-if ! python3 -c "import pytest" 2>/dev/null; then
-    echo "⚠️ pytest not found! Installing..."
-    pip3 install pytest pytest-cov
-fi
-
-echo "✅ pytest found"
-
-# Запуск тестів
-echo ""
-echo "========================================"
-echo "🧪 Running tests..."
-echo "========================================"
-
-# Тести протоколу
-echo ""
-echo "📋 Testing protocol..."
-python3 -m pytest protocol/tests/test_protocol.py -v
-
-# Тести агентів
-echo ""
-echo "📋 Testing agents..."
-python3 -m pytest protocol/tests/test_agents.py -v
-
-# Тести криптографії (якщо є)
-if [ -f "protocol/tests/test_crypto.py" ]; then
-    echo ""
-    echo "📋 Testing crypto..."
-    python3 -m pytest protocol/tests/test_crypto.py -v
-fi
-
-# Тести ONNX (якщо є)
-if [ -f "protocol/tests/test_onnx.py" ]; then
-    echo ""
-    echo "📋 Testing ONNX..."
-    python3 -m pytest protocol/tests/test_onnx.py -v
-fi
-
-# Запуск демо (перевірка роботи)
-echo ""
-echo "========================================"
-echo "🚀 Running quick demo..."
-echo "========================================"
-echo ""
-python3 protocol/examples/two_agent_demo.py
-
-echo ""
-echo "========================================"
-echo "✅ All tests passed!"
+echo "== module import check (no new failures allowed)"
+python3 scripts/import_check.py

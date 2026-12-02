@@ -1,0 +1,29 @@
+# Never bake secrets or runtime state into an image layer.
+.env
+.env.*
+!.env.example
+keys.json
+*.keys.json
+var/
+nonces.db
+nonces.db-*
+did_registry.json
+
+# VCS, virtualenvs, caches, build output
+.git
+.venv
+venv/
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+htmlcov
+sdk/typescript/node_modules
+sdk/rust/target
+**/node_modules
+**/target
+vireo-research/
+
+# Archived, unmaintained code (see archive/README.md)
+archive/

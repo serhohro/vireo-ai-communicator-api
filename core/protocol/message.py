@@ -8,8 +8,8 @@ import time
 import os
 
 from core.crypto.canonical import canonical_wire_bytes, parse_wire_bytes
-from core.crypto.ed25519 import sign_vireo_message, verify_vireo_message
-from core.crypto.hashing import did_hash
+from core.crypto.ed25519 import sign_vireo_message
+from core.crypto.blake2b import did_hash
 
 
 @dataclass
@@ -44,6 +44,14 @@ class VireoMessage:
 
     def to_wire(self) -> bytes:
         return self.canonical_bytes()
+
+    def to_signed_frame(self) -> bytes:
+        """Canonical bytes wrapped with sender DID + signature (core.protocol.signed_frame)."""
+        from core.protocol.signed_frame import encode_signed_frame
+
+        if not self.signature_hex:
+            raise ValueError("message is not signed; call sign() first")
+        return encode_signed_frame(self.canonical_bytes(), self.sender_did, self.signature_hex)
 
     def to_dict(self) -> dict:
         return {

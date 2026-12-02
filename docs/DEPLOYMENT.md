@@ -7,6 +7,7 @@ Complete guide for deploying Vireo in production environments.
 ## 📚 Table of Contents
 
 1. [Overview](#overview)
+   - [Reference server: what actually runs today](#reference-server-what-actually-runs-today)
 2. [Local Development](#local-development)
 3. [Docker Deployment](#docker-deployment)
 4. [Kubernetes Deployment](#kubernetes-deployment)
@@ -58,6 +59,98 @@ text
 
 ---
 
+## Reference server: what actually runs today
+
+> The rest of this guide also describes target architectures (Kubernetes,
+> multi-replica, message bus). **The reference API server keeps agents,
+> contracts and sessions in process memory (`api/state.py`)**, so it must run
+> as **one process** — one gunicorn worker (threads are fine), one container,
+> `replicas: 1`. Scaling it out requires moving that state to a shared store first.
+
+### Start it
+
+| Where | Command |
+|---|---|
+| Local demo (Windows) | `start_vireo.bat` → http://localhost:5000/ |
+| Local demo (any OS) | `python -m api.server` → http://localhost:5000/ |
+| Production (Linux) | `gunicorn --workers 1 --threads 8 --bind 0.0.0.0:8000 api.wsgi:app` |
+| Docker | `docker compose up -d` (uses `docker/Dockerfile.python`, target `production`) |
+
+Flask is a **WSGI** app: use gunicorn / waitress / mod_wsgi with `api.wsgi:app`.
+`uvicorn api.server:app` never worked (uvicorn is ASGI, and `api.server` has no `app`).
+
+### Security modes — `VIREO_SECURITY_MODE`
+
+| | `demo` (default) | `secure` (Docker production image) |
+|---|---|---|
+| State-changing endpoints | open | require an API key (`X-API-Key: <key>` or `Authorization: Bearer <key>`) |
+| `/api/crypto/generate_keys`, `/sign`, `/test_trust` (handle private keys) | enabled | **403** |
+| Generated private keys in responses | returned once | **never** |
+| `POST /api/v3/did/create` without `public_key_hex` | server generates a key | **400** — generate keys client-side |
+| Server key store (`VIREO_KEY_STORE`, agents the server signs for) | plaintext JSON, owner-only file | **encrypted**: Argon2id + XSalsa20-Poly1305 with `VIREO_KEYSTORE_PASSPHRASE` (required, else custody → 503) |
+| Unsigned binary messages (`VIREO_ALLOW_UNSIGNED_WIRE=1`) | allowed if the flag is set | **always rejected** |
+| `VIREO_NONCE_SYNC` default | `NORMAL` | `FULL` |
+| `python -m api.server` on a non-loopback `VIREO_HOST` | refuses to start (override: `VIREO_ALLOW_REMOTE_DEMO=1`) | allowed |
+
+Always public (read-only or self-authenticating): `GET /api/health`, `/api/v3/status`,
+`/api/docs`, `/api/v3/agents`, `/api/providers`, `POST /api/crypto/verify`,
+`/api/v3/did/verify`, `/api/v3/trust/respond` (Ed25519 proof) and
+`POST /api/v3/message` (Ed25519-signed message, see below).
+
+API keys (only SHA-256 hashes are stored, in `VIREO_API_KEYS`, default `var/api_keys.json`):
+
+```bash
+python -m api.auth create --label admin          # prints the key ONCE
+python -m api.auth list
+python -m api.auth revoke <key_id>
+docker compose exec vireo python -m api.auth create --label admin   # in Docker
+```
+
+The web UI asks for the key on the Security tab and keeps it in `sessionStorage`.
+
+### Signed messages — `POST /api/v3/message`
+
+The v3.1 wire format has no signature field (adding one would change every
+canonical byte string), so the signature travels next to the canonical bytes.
+Both bindings are verified by `core.protocol.verification.verify_wire_message`,
+**before** the nonce is recorded:
+
+* HTTP: `Content-Type: application/octet-stream`, body = canonical bytes,
+  headers `X-Vireo-Signature` (hex) and `X-Vireo-Sender-DID`.
+* Any transport: `Content-Type: application/vnd.vireo.signed-frame`, body =
+  `"VSIG" | 0x01 | u16 DID length | DID | 64-byte signature | canonical bytes`
+  (`VireoMessage.to_signed_frame()`, `core/protocol/signed_frame.py`).
+
+### Replay protection durability — `VIREO_NONCE_SYNC`
+
+The nonce store is SQLite in WAL mode (`VIREO_NONCE_DB`).
+
+| Value | Survives process crash | Survives OS crash / power loss | Cost |
+|---|---|---|---|
+| `NORMAL` (demo default) | yes | the last few commits may be lost → those messages could be replayed within the ±5 min clock-skew window | ~0.06 ms per message |
+| `FULL` (secure default) | yes | yes (fsync per commit) | ~8× slower, still ≪ one Ed25519 verify on most disks |
+| `EXTRA` | yes | yes, plus directory fsync | slowest |
+
+Set it explicitly to override the mode default. Both process-crash guarantees
+are covered by `tests/unit/test_nonce_manager.py::test_committed_nonce_survives_process_crash`.
+
+### LLM providers (autonomous negotiation, chat)
+
+| Provider id | Configure | Model override |
+|---|---|---|
+| `ollama` | reachable `OLLAMA_URL` + an installed model | `VIREO_OLLAMA_MODEL` (default: first installed) |
+| `claude` | `ANTHROPIC_API_KEY` (official `anthropic` SDK) | `VIREO_CLAUDE_MODEL` (default `claude-opus-5-5`) |
+| `openai`, `mistral`, `deepseek`, `qwen` | `OPENAI_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY`, `QWEN_API_KEY` | `VIREO_<ID>_MODEL` |
+| `gemini`, `cohere`, `aleph_alpha` | `GEMINI_API_KEY`, `COHERE_API_KEY`, `ALEPH_ALPHA_API_KEY` | `VIREO_<ID>_MODEL` |
+
+Hard limits apply to every proposal before and after the LLM:
+`VIREO_MAX_COST_USD` (10), `VIREO_MAX_TOKENS_LIMIT` (100000). Per-decision budget:
+`VIREO_LLM_MAX_TOKENS` (400), `VIREO_LLM_TIMEOUT_SEC` (60). Without a configured
+provider — or when the LLM fails, refuses, or answers off-schema — the
+deterministic policy decides and the response says why.
+
+---
+
 ## Local Development
 
 ### Python
@@ -81,7 +174,7 @@ pip install -e .
 pytest tests/ -v
 
 # Start development server
-uvicorn api.server:app --host 0.0.0.0 --port 8000 --reload
+VIREO_HOST=0.0.0.0 VIREO_PORT=8000 python -m api.server   # dev server (Flask is WSGI, not ASGI)
 Rust
 bash
 # Install Rust
@@ -208,7 +301,7 @@ RUN useradd -m -u 1000 vireo && chown -R vireo:vireo /app
 USER vireo
 
 # Run with gunicorn
-CMD ["gunicorn", "-w", "4", "-k", "uvicorn.workers.UvicornWorker", "api.server:app", "--bind", "0.0.0.0:8000"]
+CMD ["gunicorn", "--workers", "1", "--threads", "8", "--bind", "0.0.0.0:8000", "api.wsgi:app"]
 Docker Commands
 bash
 # Build images
@@ -227,7 +320,8 @@ docker-compose down
 docker-compose down -v
 
 # Scale agents
-docker-compose up -d --scale vireo-api=3
+# NOT SUPPORTED for the reference server (in-memory state) - keep one instance:
+# docker-compose up -d --scale vireo-api=3
 Kubernetes Deployment
 Kubernetes Manifests
 yaml
@@ -240,7 +334,7 @@ metadata:
   labels:
     app: vireo-api
 spec:
-  replicas: 3
+  replicas: 1   # reference server keeps state in memory: do not raise until state is shared
   selector:
     matchLabels:
       app: vireo-api
@@ -402,7 +496,8 @@ kubectl get pods -n vireo
 kubectl logs -f deployment/vireo-api -n vireo
 
 # Scale
-kubectl scale deployment vireo-api -n vireo --replicas=5
+# NOT SUPPORTED for the reference server (in-memory state):
+# kubectl scale deployment vireo-api -n vireo --replicas=5
 
 # Update
 kubectl set image deployment/vireo-api vireo-api=latest -n vireo

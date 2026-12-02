@@ -1,242 +1,266 @@
-# api/auth.py
-"""Vireo API Authentication - Flask version."""
+"""
+API authentication for the Vireo server.
 
+Security modes (core.config.SECURITY_MODE):
+
+* ``demo``   — local demo: protected endpoints are open, demo-only tools work.
+* ``secure`` — every ``@protect`` endpoint requires a valid API key, sent as
+  ``X-API-Key: <key>`` or ``Authorization: Bearer <key>``; ``@demo_only``
+  endpoints return 403.
+
+API keys are random 256-bit tokens. Only their SHA-256 hashes are stored, in
+``config.API_KEYS_PATH`` (JSON). Manage them with the CLI:
+
+    python -m api.auth create --label admin [--expires-days 365]
+    python -m api.auth list
+    python -m api.auth revoke <key-id>
+
+(Previous versions accepted *any* ``Bearer`` token longer than 20 characters as
+a "JWT". That bypass is gone: there are no JWTs, a Bearer value must be an
+API key.)
+"""
+
+from __future__ import annotations
+
+import argparse
 import hashlib
+import hmac
+import json
+import os
 import secrets
-from datetime import datetime, timedelta
-from typing import Optional, Dict, Any, List
-from functools import wraps
+import sys
+import threading
 from dataclasses import dataclass, field
-from flask import request, jsonify, g
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+from typing import Any, Dict, List, Optional
 
+from core.config import config
 
-# ============================================================
-# DATA CLASSES
-# ============================================================
+_KEY_PREFIX = "vireo_"
+_lock = threading.Lock()
+
 
 @dataclass
 class AuthContext:
-    """Authentication context."""
-    agent_id: str = ""
-    did: str = ""
-    api_key: Optional[str] = None
+    key_id: str
+    label: str
     token_type: str = "api_key"
-    permissions: List[str] = field(default_factory=lambda: ["*"])
-    authenticated: bool = False
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
-    def __post_init__(self):
-        if self.permissions is None:
-            self.permissions = ["*"]
-        self.authenticated = bool(self.api_key or self.agent_id)
-
-    def __repr__(self):
-        return f"AuthContext(agent_id={self.agent_id!r}, authenticated={self.authenticated})"
+    # Backwards-compatible attribute names.
+    @property
+    def agent_id(self) -> str:
+        return self.label
 
 
-# ============================================================
-# API KEY MANAGEMENT
-# ============================================================
-
-_api_keys = {}
-_blacklist = set()
-
-
-def generate_api_key() -> str:
-    """Generate a new API key."""
-    return f"vireo_{secrets.token_urlsafe(32)}"
-
+# ───────────────────────── key store ─────────────────────────
 
 def hash_api_key(api_key: str) -> str:
-    """Hash an API key."""
-    return hashlib.sha256(api_key.encode()).hexdigest()
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
 
 
-def create_api_key(agent_id: str, did: str = "", expires_days: int = 365) -> Dict[str, Any]:
-    """Create a new API key."""
-    api_key = generate_api_key()
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _load() -> Dict[str, Dict[str, Any]]:
+    try:
+        with open(config.API_KEYS_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        raise RuntimeError(f"cannot read API key store {config.API_KEYS_PATH}: {e}") from None
+    return data if isinstance(data, dict) else {}
+
+
+def _save(data: Dict[str, Dict[str, Any]]) -> None:
+    path = config.API_KEYS_PATH
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
+def create_api_key(label: str, expires_days: Optional[int] = 365) -> Dict[str, Any]:
+    """Create a key. The plaintext is returned once and never stored."""
+    api_key = _KEY_PREFIX + secrets.token_urlsafe(32)
     key_hash = hash_api_key(api_key)
-
-    _api_keys[key_hash] = {
-        "agent_id": agent_id,
-        "did": did,
-        "created_at": datetime.utcnow().isoformat(),
-        "expires_at": (datetime.utcnow() + timedelta(days=expires_days)).isoformat(),
+    record = {
+        "key_id": key_hash[:12],
+        "label": label,
+        "created_at": _now().isoformat(),
+        "expires_at": (_now() + timedelta(days=expires_days)).isoformat() if expires_days else None,
         "active": True,
     }
+    with _lock:
+        data = _load()
+        data[key_hash] = record
+        _save(data)
+    return {"api_key": api_key, **record}
 
-    return {
-        "api_key": api_key,
-        "agent_id": agent_id,
-        "did": did,
-        "expires_at": _api_keys[key_hash]["expires_at"],
-    }
+
+def list_api_keys() -> List[Dict[str, Any]]:
+    with _lock:
+        return [dict(r) for r in _load().values()]
+
+
+def revoke_api_key(key_id: str) -> bool:
+    with _lock:
+        data = _load()
+        hits = [h for h, r in data.items() if r.get("key_id") == key_id]
+        if len(hits) != 1:
+            return False
+        data[hits[0]]["active"] = False
+        data[hits[0]]["revoked_at"] = _now().isoformat()
+        _save(data)
+        return True
 
 
 def verify_api_key(api_key: str) -> Optional[Dict[str, Any]]:
-    """Verify an API key."""
-    if not api_key:
+    if not api_key or not isinstance(api_key, str):
         return None
-
     key_hash = hash_api_key(api_key)
-    key_data = _api_keys.get(key_hash)
-
-    if not key_data:
+    with _lock:
+        data = _load()
+    record = None
+    for stored_hash, rec in data.items():          # constant-time comparison
+        if hmac.compare_digest(stored_hash, key_hash):
+            record = rec
+    if not record or not record.get("active", True):
         return None
-
-    if not key_data.get("active", True):
+    expires = record.get("expires_at")
+    if expires and _now() > datetime.fromisoformat(expires):
         return None
-
-    expires_at = key_data.get("expires_at")
-    if expires_at and datetime.utcnow() > datetime.fromisoformat(expires_at):
-        return None
-
-    return key_data
+    return record
 
 
-def verify_api_key_context(api_key: str) -> Optional[AuthContext]:
-    """Verify API key and return AuthContext."""
-    key_data = verify_api_key(api_key)
-    if not key_data:
-        return None
-
-    return AuthContext(
-        agent_id=key_data["agent_id"],
-        did=key_data.get("did", ""),
-        api_key=api_key,
-        token_type="api_key",
-    )
+def has_any_api_key() -> bool:
+    return any(r.get("active", True) for r in list_api_keys())
 
 
-# ============================================================
-# DECORATORS
-# ============================================================
+# ───────────────────────── Flask decorators ─────────────────────────
 
-def require_api_key(f):
-    """Decorator to require API key."""
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        api_key = request.headers.get("X-API-Key")
+def _presented_key() -> str:
+    from flask import request
 
-        if not api_key:
-            return jsonify({"error": "API key required"}), 401
-
-        key_data = verify_api_key(api_key)
-        if not key_data:
-            return jsonify({"error": "Invalid or expired API key"}), 401
-
-        g.agent_id = key_data["agent_id"]
-        g.auth_context = AuthContext(
-            agent_id=key_data["agent_id"],
-            did=key_data.get("did", ""),
-            api_key=api_key,
-        )
-        return f(*args, **kwargs)
-    return decorated
+    key = request.headers.get("X-API-Key", "")
+    if not key:
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            key = auth[7:].strip()
+    return key
 
 
-def require_auth(f):
-    """Decorator to require authentication (API key or JWT)."""
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        api_key = request.headers.get("X-API-Key")
-        if api_key:
-            key_data = verify_api_key(api_key)
-            if key_data:
-                g.agent_id = key_data["agent_id"]
-                g.auth_context = AuthContext(
-                    agent_id=key_data["agent_id"],
-                    did=key_data.get("did", ""),
-                    api_key=api_key,
-                    token_type="api_key",
-                )
-                g.auth_type = "api_key"
-                return f(*args, **kwargs)
+def _authenticate():
+    """Return (context, None) or (None, error_response)."""
+    from flask import jsonify
 
-        auth_header = request.headers.get("Authorization")
-        if auth_header and auth_header.startswith("Bearer "):
-            token = auth_header[7:]
-            if token and len(token) > 20:
-                g.agent_id = "jwt_agent"
-                g.auth_context = AuthContext(
-                    agent_id="jwt_agent",
-                    did="did:vireo:jwt_agent",
-                    token_type="jwt",
-                )
-                g.auth_type = "jwt"
-                return f(*args, **kwargs)
-
-        return jsonify({"error": "Authentication required"}), 401
-    return decorated
+    key = _presented_key()
+    if not key:
+        return None, (jsonify({"error": "API key required",
+                               "hint": "send X-API-Key: <key> (create one with `python -m api.auth create`)"}), 401)
+    record = verify_api_key(key)
+    if not record:
+        return None, (jsonify({"error": "invalid, revoked or expired API key"}), 401)
+    return AuthContext(key_id=record["key_id"], label=record.get("label", "")), None
 
 
-# ============================================================
-# AUTH MANAGER
-# ============================================================
+def protect(view):
+    """Require an API key in secure mode; open in demo mode."""
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        from flask import g
+
+        if config.secure:
+            ctx, error = _authenticate()
+            if error:
+                return error
+            g.auth_context, g.auth_type = ctx, "api_key"
+        else:
+            g.auth_context, g.auth_type = None, "demo-open"
+        return view(*args, **kwargs)
+    return wrapper
+
+
+def demo_only(view):
+    """Endpoints that handle private keys over HTTP: disabled in secure mode."""
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        from flask import jsonify
+
+        if config.secure:
+            return jsonify({
+                "error": "demo endpoint disabled in secure mode",
+                "hint": "generate and use keys client-side; see docs/DEPLOYMENT.md",
+            }), 403
+        return view(*args, **kwargs)
+    return wrapper
+
+
+def require_api_key(view):
+    """Always require an API key, whatever the mode."""
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        from flask import g
+
+        ctx, error = _authenticate()
+        if error:
+            return error
+        g.auth_context, g.auth_type = ctx, "api_key"
+        return view(*args, **kwargs)
+    return wrapper
+
+
+# Backwards-compatible names.
+require_auth = protect
+
 
 class AuthManager:
-    """Authentication manager for Flask."""
+    """Thin object wrapper kept for code importing ``api.AuthManager``."""
 
-    def __init__(self):
-        self.api_keys = _api_keys
-        self.blacklist = _blacklist
-
-    def create_api_key(self, agent_id: str, did: str = "", expires_days: int = 365) -> Dict[str, Any]:
-        return create_api_key(agent_id, did, expires_days)
-
-    def verify_api_key(self, api_key: str) -> Optional[Dict[str, Any]]:
-        return verify_api_key(api_key)
-
-    def verify_api_key_context(self, api_key: str) -> Optional[AuthContext]:
-        return verify_api_key_context(api_key)
-
-    def revoke_api_key(self, api_key: str) -> bool:
-        key_hash = hash_api_key(api_key)
-        if key_hash in self.api_keys:
-            self.api_keys[key_hash]["active"] = False
-            return True
-        return False
-
-    def list_api_keys(self, agent_id: str) -> list:
-        keys = []
-        for key_hash, key_data in self.api_keys.items():
-            if key_data.get("agent_id") == agent_id:
-                keys.append({
-                    "hash": key_hash[:8] + "...",
-                    "created_at": key_data.get("created_at"),
-                    "expires_at": key_data.get("expires_at"),
-                    "active": key_data.get("active", True),
-                })
-        return keys
-
-    def get_auth_context(self, agent_id: str) -> Optional[AuthContext]:
-        """Get auth context for agent."""
-        return AuthContext(agent_id=agent_id)
-
-
-# ============================================================
-# GLOBAL INSTANCE
-# ============================================================
-
-_auth_manager = None
+    create_api_key = staticmethod(create_api_key)
+    verify_api_key = staticmethod(verify_api_key)
+    revoke_api_key = staticmethod(revoke_api_key)
+    list_api_keys = staticmethod(list_api_keys)
 
 
 def get_auth_manager() -> AuthManager:
-    """Get global auth manager instance."""
-    global _auth_manager
-    if _auth_manager is None:
-        _auth_manager = AuthManager()
-    return _auth_manager
+    return AuthManager()
 
 
-__all__ = [
-    "AuthContext",
-    "generate_api_key",
-    "hash_api_key",
-    "create_api_key",
-    "verify_api_key",
-    "verify_api_key_context",
-    "require_api_key",
-    "require_auth",
-    "AuthManager",
-    "get_auth_manager",
-]
+# ───────────────────────── CLI ─────────────────────────
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m api.auth", description="Manage Vireo API keys")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("create", help="create a key (printed once)")
+    c.add_argument("--label", required=True)
+    c.add_argument("--expires-days", type=int, default=365, help="0 = never expires")
+    sub.add_parser("list", help="list keys (no secrets)")
+    r = sub.add_parser("revoke", help="revoke a key by key_id")
+    r.add_argument("key_id")
+    args = ap.parse_args(argv)
+
+    if args.cmd == "create":
+        rec = create_api_key(args.label, args.expires_days or None)
+        print(f"API key (shown once, store it securely):\n  {rec['api_key']}")
+        print(f"key_id={rec['key_id']} label={rec['label']} expires_at={rec['expires_at']}")
+        print(f"stored hash in {config.API_KEYS_PATH}")
+    elif args.cmd == "list":
+        for rec in list_api_keys():
+            state = "active" if rec.get("active", True) else "revoked"
+            print(f"{rec['key_id']}  {state:8}  {rec.get('label', ''):20}  expires {rec.get('expires_at')}")
+    elif args.cmd == "revoke":
+        if not revoke_api_key(args.key_id):
+            print(f"no unique key with key_id {args.key_id}", file=sys.stderr)
+            return 1
+        print(f"revoked {args.key_id}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

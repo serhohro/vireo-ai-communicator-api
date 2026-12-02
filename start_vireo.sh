@@ -18,5 +18,5 @@ if ! python3 -c "import flask, nacl, z3" >/dev/null 2>&1; then
     pip3 install -r requirements.txt
 fi
 
-echo "  [INFO] Starting Vireo on http://localhost:5000"
+echo "  [INFO] Starting Vireo: web UI at http://localhost:${VIREO_PORT:-5000}/"
 exec python3 -m api.server

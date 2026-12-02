@@ -10,7 +10,9 @@ repository = "https://github.com/serhohro/vireo-ai-communicator-4"
 ed25519-dalek = { version = "2.1", features = ["rand_core"] }
 blake2 = "0.10"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# float_roundtrip: correctly rounded float parsing (needed for byte-identical JCS)
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+unicode-normalization = "0.1"
 uuid = { version = "1.7", features = ["v4"] }
 thiserror = "1.0"
 base64 = "0.22"

@@ -7,11 +7,37 @@ Signing flow:
     sig = Ed25519_Sign(private_key, h)
 """
 
+from functools import lru_cache
+
 from nacl.signing import SigningKey, VerifyKey
 from nacl.exceptions import BadSignatureError
 from nacl.encoding import HexEncoder
 
-from .blake2b import wire_hash          # ← ВИПРАВЛЕНО
+from .blake2b import wire_hash
+
+# Key objects are cached by their hex encoding. Constructing a SigningKey
+# re-derives the public key (a scalar multiplication, roughly the cost of a
+# signature), so caching roughly halves signing time for a long-lived agent.
+# Bounded so a server verifying many peers cannot grow it without limit.
+# Note: cached SigningKeys keep private key material in memory for the cache
+# lifetime; call clear_key_cache() after rotating or revoking keys.
+_KEY_CACHE_SIZE = 1024
+
+
+@lru_cache(maxsize=_KEY_CACHE_SIZE)
+def _signing_key(private_key_hex: str) -> SigningKey:
+    return SigningKey(bytes.fromhex(private_key_hex))
+
+
+@lru_cache(maxsize=_KEY_CACHE_SIZE)
+def _verify_key(public_key_hex: str) -> VerifyKey:
+    return VerifyKey(bytes.fromhex(public_key_hex))
+
+
+def clear_key_cache() -> None:
+    """Drop cached key objects (e.g. after key rotation or revocation)."""
+    _signing_key.cache_clear()
+    _verify_key.cache_clear()
 
 
 def generate_keypair() -> dict:
@@ -27,9 +53,9 @@ def generate_keypair() -> dict:
 def sign_vireo_message(private_key_hex: str, canonical_bytes: bytes) -> str:
     """Sign canonical wire bytes with Ed25519."""
     try:
-        sk = SigningKey(bytes.fromhex(private_key_hex))
-    except ValueError as e:
-        raise ValueError(f"Invalid private key hex: {e}")
+        sk = _signing_key(private_key_hex)
+    except (ValueError, TypeError) as e:
+        raise ValueError(f"Invalid private key hex: {e}") from None
     h = wire_hash(canonical_bytes)
     return sk.sign(h).signature.hex()
 
@@ -46,8 +72,8 @@ def verify_vireo_message(
         return False, "Missing signature"
 
     try:
-        vk = VerifyKey(bytes.fromhex(public_key_hex))
-    except ValueError as e:
+        vk = _verify_key(public_key_hex)
+    except (ValueError, TypeError) as e:
         return False, f"Invalid public key: {e}"
 
     try:

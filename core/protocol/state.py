@@ -11,6 +11,8 @@ Lifecycle:
 
 from enum import Enum
 
+from core.errors import IllegalTransitionError
+
 
 class ProtocolState(Enum):
     DISCOVER  = "DISCOVER"
@@ -36,11 +38,24 @@ TERMINAL_STATES = frozenset({
 })
 
 
-class IllegalTransitionError(Exception):
-    def __init__(self, current: ProtocolState, attempted: ProtocolState):
-        super().__init__(f"Illegal transition: {current.value} → {attempted.value}")
-        self.current = current
-        self.attempted = attempted
+# Wire intents that name a state differently from the state itself.
+_INTENT_TO_STATE_OVERRIDES = {
+    "REJECT": ProtocolState.REJECTED,
+}
+
+
+def state_for_intent(intent) -> ProtocolState:
+    """
+    Map a wire intent (``core.types.Intent`` or its string value) to the
+    protocol state it requests.
+
+    Raises:
+        ValueError: if the intent does not correspond to any state.
+    """
+    value = getattr(intent, "value", intent)
+    if value in _INTENT_TO_STATE_OVERRIDES:
+        return _INTENT_TO_STATE_OVERRIDES[value]
+    return ProtocolState(value)
 
 
 class VireoStateMachine:

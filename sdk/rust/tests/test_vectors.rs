@@ -130,13 +130,28 @@ fn test_all_conformance_vectors() {
     let dir = vectors_dir();
     assert!(dir.exists(), "vectors dir missing: {}", dir.display());
 
-    let mut entries: Vec<_> = fs::read_dir(&dir)
-        .expect("read vectors dir")
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().map(|x| x == "json").unwrap_or(false))
-        .collect();
-    entries.sort();
+    // VIREO_INCLUDE_PENDING=1 also runs tests/conformance/vectors_pending/ —
+    // vectors Python already satisfies, used to validate an SDK fix before
+    // the vector is promoted (see docs/CROSS_LANGUAGE_CONFORMANCE.md).
+    let mut dirs = vec![dir.clone()];
+    if std::env::var("VIREO_INCLUDE_PENDING").map(|v| v == "1").unwrap_or(false) {
+        dirs.push(dir.parent().unwrap().join("vectors_pending"));
+    }
+
+    let mut entries: Vec<_> = Vec::new();
+    for d in &dirs {
+        if !d.exists() {
+            continue;
+        }
+        let mut found: Vec<_> = fs::read_dir(d)
+            .expect("read vectors dir")
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().map(|x| x == "json").unwrap_or(false))
+            .collect();
+        found.sort();
+        entries.extend(found);
+    }
 
     assert!(!entries.is_empty(), "no .json vectors found in {}", dir.display());
 

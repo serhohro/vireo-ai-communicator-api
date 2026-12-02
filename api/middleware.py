@@ -12,6 +12,8 @@ import logging
 from collections import defaultdict
 from flask import request, g, jsonify
 
+from core.version import PROTOCOL_VERSION, WIRE_VERSION_HEX
+
 
 logger = logging.getLogger("vireo.api")
 
@@ -61,13 +63,20 @@ def register_middleware(app):
             "%s %s → %s (%.1f ms)",
             request.method, request.path, response.status_code, duration_ms,
         )
-        response.headers["X-Vireo-Version"] = "3.1"
-        response.headers["X-Vireo-Wire-Version"] = "0x0301"
+        response.headers["X-Vireo-Version"] = PROTOCOL_VERSION
+        response.headers["X-Vireo-Wire-Version"] = WIRE_VERSION_HEX
         return response
 
     @app.errorhandler(404)
     def not_found(e):
         return jsonify({"error": "not found", "path": request.path}), 404
+
+    @app.errorhandler(413)
+    def too_large(e):
+        return jsonify({
+            "error": "request body too large",
+            "limit_bytes": app.config.get("MAX_CONTENT_LENGTH"),
+        }), 413
 
     @app.errorhandler(405)
     def method_not_allowed(e):

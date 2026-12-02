@@ -1,57 +1,72 @@
-# tests/interop/test_vectors.py
+"""
+Python against the shared cross-language conformance vectors.
+
+``tests/conformance/vectors/*.json`` is the single source of truth that the
+Rust (``sdk/rust/tests/test_vectors.rs``) and TypeScript
+(``sdk/typescript/tests/test_vectors.test.ts``) suites also consume. If this
+test passes, Python produces the exact bytes those suites expect.
+
+``tests/conformance/vectors_pending/`` holds vectors Python already satisfies
+but the other SDKs do not yet (see each vector's description). They are kept
+out of ``vectors/`` so the Rust/TS CI jobs stay green until those SDKs are fixed.
+"""
+
+import json
+from pathlib import Path
 
 import pytest
-import os
-from core.protocol.wire import WireFormat
-from core.protocol.message import Message
 
-class TestVectors:
-    """Тести для test_vectors"""
-    
-    VECTORS_DIR = os.path.join(os.path.dirname(__file__), "../vectors")
-    
-    def test_propose_vector(self):
-        """Перевірка propose_v3_0.bin"""
-        path = os.path.join(self.VECTORS_DIR, "propose_v3_0.bin")
-        with open(path, "rb") as f:
-            data = f.read()
-        msg = WireFormat.deserialize(data)
-        assert msg.type == "PROPOSE"
-        assert "contract_id" in msg.payload
-    
-    def test_commit_vector(self):
-        """Перевірка commit_v3_0.bin"""
-        path = os.path.join(self.VECTORS_DIR, "commit_v3_0.bin")
-        with open(path, "rb") as f:
-            data = f.read()
-        msg = WireFormat.deserialize(data)
-        assert msg.type == "COMMIT"
-        assert "signature" in msg.payload
-    
-    @pytest.mark.parametrize("vector_name", [
-        "propose_v3_0", "commit_v3_0", "execute_v3_0",
-        "verify_v3_0", "escalate_v3_0", "done_v3_0"
-    ])
-    def test_all_vectors(self, vector_name):
-        """Всі вектори"""
-        path = os.path.join(self.VECTORS_DIR, f"{vector_name}.bin")
-        assert os.path.exists(path)
-        data = open(path, "rb").read()
-        msg = WireFormat.deserialize(data)
-        assert msg.type == vector_name.split("_")[0].upper()
-    
-    def test_edge_case_unicode(self):
-        """Unicode NFC нормалізація"""
-        path = os.path.join(self.VECTORS_DIR, "edge_cases/unicode_nfc.bin")
-        data = open(path, "rb").read()
-        msg = WireFormat.deserialize(data)
-        assert "text" in msg.payload
-        # Перевірка нормалізації
-        assert msg.payload["text"] == "café"  # NFC нормалізоване
-    
-    def test_edge_case_big_int(self):
-        """Велике ціле число"""
-        path = os.path.join(self.VECTORS_DIR, "edge_cases/big_int.bin")
-        data = open(path, "rb").read()
-        msg = WireFormat.deserialize(data)
-        assert msg.payload["number"] > 2**64
+from core.crypto.blake2b import did_hash, wire_hash
+from core.crypto.canonical import canonical_wire_bytes, jcs_serialize, parse_wire_bytes
+from core.crypto.ed25519 import sign_vireo_message, verify_vireo_message
+
+CONFORMANCE = Path(__file__).resolve().parents[1] / "conformance"
+VECTORS_DIR = CONFORMANCE / "vectors"
+VECTORS = sorted(VECTORS_DIR.glob("*.json")) + sorted((CONFORMANCE / "vectors_pending").glob("*.json"))
+
+
+def _load(path):
+    v = json.loads(path.read_text(encoding="utf-8"))
+    f = v["input_fields"]
+    envelope = {
+        "intent": f["intent"],
+        "timestamp_ms": f["timestamp_ms"],
+        "nonce": bytes.fromhex(f["nonce_hex"]),
+        "sender_did_hash": did_hash(f["sender_did"]),
+        "recipient_did_hash": did_hash(f["recipient_did"]),
+        "payload": f["payload"],
+    }
+    return v, envelope
+
+
+def test_vectors_present():
+    assert list(VECTORS_DIR.glob("*.json")), f"no conformance vectors in {VECTORS_DIR}"
+
+
+@pytest.mark.parametrize("path", VECTORS, ids=lambda p: p.stem)
+class TestConformanceVector:
+    def test_canonical_bytes(self, path):
+        v, env = _load(path)
+        wire = canonical_wire_bytes(env)
+        assert wire.hex() == v["expected_outputs"]["canonical_bytes_hex"]
+        assert len(wire) == v["expected_outputs"]["canonical_bytes_len"]
+
+    def test_wire_hash(self, path):
+        v, env = _load(path)
+        assert wire_hash(canonical_wire_bytes(env)).hex() == v["expected_outputs"]["wire_hash_hex"]
+
+    def test_signature(self, path):
+        v, env = _load(path)
+        wire = canonical_wire_bytes(env)
+        sig = sign_vireo_message(v["keys"]["private_key_hex"], wire)
+        assert sig == v["expected_outputs"]["signature_hex"]
+        assert verify_vireo_message(v["keys"]["public_key_hex"], wire, sig) == (True, None)
+
+    def test_parse_roundtrip(self, path):
+        v, env = _load(path)
+        wire = bytes.fromhex(v["expected_outputs"]["canonical_bytes_hex"])
+        parsed = parse_wire_bytes(wire)
+        # Header is exact; the payload comes back in canonical (NFC, JCS) form.
+        assert {k: parsed[k] for k in env if k != "payload"} == {k: env[k] for k in env if k != "payload"}
+        assert parsed["payload"] == json.loads(jcs_serialize(env["payload"]))
+        assert canonical_wire_bytes(parsed) == wire

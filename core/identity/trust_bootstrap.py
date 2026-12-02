@@ -11,7 +11,6 @@ import threading
 from typing import Optional
 
 from core.crypto.ed25519 import verify_vireo_message
-from core.crypto.hashing import wire_hash
 from core.identity.did import resolve_public_key
 
 
@@ -67,8 +66,7 @@ class TrustBootstrap:
 
             # Signature is over the challenge bytes directly
             challenge_bytes = bytes.fromhex(challenge_hex)
-            h = wire_hash(challenge_bytes)
-            # We reuse verify_vireo_message with canonical_bytes = challenge_bytes
+            # verify_vireo_message hashes challenge_bytes with BLAKE2b-256 itself.
             valid, err = verify_vireo_message(public_key_hex, challenge_bytes, signature_hex)
             if not valid:
                 return {"trusted": False, "error": f"signature invalid: {err}"}

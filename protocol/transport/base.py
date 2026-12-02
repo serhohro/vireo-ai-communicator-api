@@ -7,7 +7,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Callable
 
-from ..message import Message
+from core.protocol.message import VireoMessage as Message
 
 Handler = Callable[[Message], None]
 

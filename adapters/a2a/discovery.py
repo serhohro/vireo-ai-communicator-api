@@ -1,4 +1,4 @@
-# Vireo v3.0.0 — A2A Discovery
+# Vireo — A2A Discovery
 # Google Agent-to-Agent Protocol Discovery Adapter
 
 import time
@@ -7,8 +7,9 @@ from typing import List, Dict, Any, Optional, Set
 from dataclasses import dataclass, field
 from enum import Enum
 
-from core.identity.did import DID
-from core.protocol.message import Message, Intent
+from core.identity.did import parse_did
+from core.protocol.message import VireoMessage
+from core.types import Intent
 
 
 class DiscoveryStatus(Enum):
@@ -114,8 +115,8 @@ class Discovery:
         
         # Validate DID format
         try:
-            did_obj = DID.from_string(did)
-            if did_obj.scheme != "did" or did_obj.method != "vireo":
+            did_obj = parse_did(did)
+            if did_obj.method != "vireo":
                 return False
         except ValueError:
             return False
@@ -534,7 +535,7 @@ class Discovery:
 # A2A DISCOVERY PROTOCOL HELPERS
 # ============================================================
 
-def create_capability_query(capability: str) -> Message:
+def create_capability_query(capability: str) -> VireoMessage:
     """
     Create a capability query message.
     
@@ -544,15 +545,15 @@ def create_capability_query(capability: str) -> Message:
     Returns:
         Vireo message
     """
-    return Message.create(
-        sender="did:vireo:agent:discovery",
-        recipient="did:vireo:agent:discovery",
-        intent=Intent.PROPOSE,
-        proposal_id=f"discover_{capability}_{int(time.time())}",
+    return VireoMessage(
+        intent=Intent.DISCOVER.value,
+        sender_did="did:vireo:agent:discovery",
+        recipient_did="did:vireo:agent:discovery",
         payload={
             "type": "CAPABILITY_QUERY",
-            "capability": capability
-        }
+            "capability": capability,
+            "query_id": f"discover_{capability}_{int(time.time())}",
+        },
     )
 
 
@@ -573,7 +574,7 @@ def create_capability_response(capabilities: List[str]) -> Dict[str, Any]:
     }
 
 
-def parse_discovery_message(message: Message) -> Dict[str, Any]:
+def parse_discovery_message(message: VireoMessage) -> Dict[str, Any]:
     """
     Parse a discovery message.
     

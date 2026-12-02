@@ -29,6 +29,17 @@ class NonceManager:
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
+        # In WAL mode NORMAL is crash-safe for the application (no corruption,
+        # committed rows survive a process crash); only an OS crash / power
+        # loss can drop the last few commits. For a replay cache bounded by
+        # MAX_CLOCK_SKEW_MS that window is acceptable and saves an fsync per
+        # message. Default: NORMAL in demo mode, FULL in secure mode
+        # (config.default_nonce_sync); VIREO_NONCE_SYNC overrides either way.
+        sync = config.default_nonce_sync()
+        if sync not in ("NORMAL", "FULL", "EXTRA"):
+            raise ValueError(f"VIREO_NONCE_SYNC must be NORMAL, FULL or EXTRA, got {sync!r}")
+        self._conn.execute(f"PRAGMA synchronous={sync}")
+        self.sync_mode = sync
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS nonces (
@@ -59,22 +70,16 @@ class NonceManager:
             return False, "timestamp outside tolerance"
 
         with self._lock:
+            # One statement: the PRIMARY KEY makes the insert a no-op on replay.
             cur = self._conn.execute(
-                "SELECT 1 FROM nonces WHERE nonce=? AND sender_id=?",
-                (bytes(nonce), bytes(sender_id)),
+                "INSERT OR IGNORE INTO nonces (nonce, sender_id, timestamp) VALUES (?, ?, ?)",
+                (bytes(nonce), bytes(sender_id), timestamp_ms),
             )
-            if cur.fetchone():
+            # Commit in both branches: sqlite3 opened an implicit transaction
+            # for the INSERT, and leaving it open would hold the write lock.
+            self._conn.commit()
+            if cur.rowcount == 0:
                 return False, "nonce replay detected"
-
-            try:
-                self._conn.execute(
-                    "INSERT INTO nonces (nonce, sender_id, timestamp) VALUES (?, ?, ?)",
-                    (bytes(nonce), bytes(sender_id), timestamp_ms),
-                )
-                self._conn.commit()
-            except sqlite3.IntegrityError:
-                return False, "nonce replay detected (race)"
-
             self._maybe_cleanup()
             return True, None
 

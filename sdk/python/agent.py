@@ -1,68 +1,48 @@
-# Vireo v3.0.0 — Agent SDK
+"""
+Vireo Agent SDK — JSON-friendly facade over :class:`protocol.agent.Agent`.
 
-from typing import Optional, Dict, Any, List
+Messages are exchanged as the dicts produced by ``Agent.send`` (hex-encoded
+envelope + signature + sender DID), which is what the HTTP API accepts.
+"""
 
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from core.crypto.ed25519 import generate_keypair
 from protocol.agent import Agent
 
 
 class AgentSDK:
-    """Agent SDK for Vireo."""
-    
     def __init__(
         self,
         agent_id: str,
-        private_key: bytes,
-        public_key: bytes,
+        private_key_hex: str,
+        public_key_hex: str,
         name: Optional[str] = None,
         capabilities: Optional[List[str]] = None,
     ):
-        self.agent = Agent(agent_id, private_key, public_key, name, capabilities)
-    
-    def propose(self, recipient: str, contract: Dict[str, Any]) -> Dict[str, Any]:
-        msg = self.agent.propose(recipient, contract)
-        return {
-            "type": "propose",
-            "message": msg.serialize().hex(),
-        }
-    
-    def commit(self, recipient: str, proposal_id: str) -> Dict[str, Any]:
-        msg = self.agent.commit(recipient, proposal_id)
-        return {
-            "type": "commit",
-            "message": msg.serialize().hex(),
-        }
-    
-    def execute(self, recipient: str, proposal_id: str) -> Dict[str, Any]:
-        msg = self.agent.execute(recipient, proposal_id)
-        return {
-            "type": "execute",
-            "message": msg.serialize().hex(),
-        }
-    
-    def verify(self, recipient: str, proposal_id: str, result: Dict[str, Any]) -> Dict[str, Any]:
-        msg = self.agent.verify(recipient, proposal_id, result)
-        return {
-            "type": "verify",
-            "message": msg.serialize().hex(),
-        }
-    
-    def done(self, recipient: str, proposal_id: str) -> Dict[str, Any]:
-        msg = self.agent.done(recipient, proposal_id)
-        return {
-            "type": "done",
-            "message": msg.serialize().hex(),
-        }
-    
-    def receive(self, message_data: bytes) -> Optional[Dict[str, Any]]:
-        from core.protocol.message import Message
-        msg = Message.deserialize(message_data)
-        response = self.agent.receive(msg)
-        if response:
-            return {
-                "type": "response",
-                "message": response.serialize().hex(),
-            }
-        return None
-    
+        self.agent = Agent(agent_id, private_key_hex, public_key_hex, name)
+        for cap in capabilities or []:
+            self.agent.add_capability(cap)
+
+    @classmethod
+    def create(cls, agent_id: str, **kwargs: Any) -> "AgentSDK":
+        kp = generate_keypair()
+        return cls(agent_id, kp["private_key_hex"], kp["public_key_hex"], **kwargs)
+
+    @property
+    def did(self) -> str:
+        return self.agent.did
+
+    def propose(self, recipient_did: str, terms: Dict[str, Any], task: str) -> Dict[str, Any]:
+        return self.agent.propose(recipient_did, terms, task)
+
+    def send(self, intent: str, recipient_did: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return self.agent.send(intent, payload, recipient_did)
+
+    def receive(self, message: Dict[str, Any]) -> Dict[str, Any]:
+        return self.agent.receive(message)
+
     def get_state(self) -> str:
-        return self.agent.get_state()
+        return self.agent.sm.state.value

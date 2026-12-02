@@ -34,10 +34,13 @@ echo [3] Installing dependencies...
 pip install -r requirements.txt -q 2>nul
 echo [OK] Dependencies ready
 
-echo [4] Stopping old server (if any)...
-taskkill /F /IM python.exe 2>nul
-timeout /t 2 >nul
-echo [OK] Stopped
+echo [4] Checking port 5000...
+netstat -ano | findstr /R /C:":5000 .*LISTENING" >nul && (
+    echo [X] Port 5000 is already in use - stop the other server first.
+    pause
+    exit /b
+)
+echo [OK] Port 5000 free
 
 echo [5] Starting server...
 start "Vireo v3.1 Server" python -m api.server
@@ -46,26 +49,20 @@ echo [6] Waiting for server...
 timeout /t 5 /nobreak >nul
 
 echo [7] Opening browser...
-start http://localhost:5000/web
-timeout /t 1 >nul
-start http://localhost:5000/docs
+start http://localhost:5000/
 
 echo.
 echo ========================================
 echo  [OK] SERVER RUNNING!
 echo ========================================
-echo  Web:    http://localhost:5000/web
+echo  Web:    http://localhost:5000/
 echo  Docs:   http://localhost:5000/docs
 echo  API:    http://localhost:5000
 echo  Health: http://localhost:5000/api/health
 echo.
 echo  Vireo v3.1 - Wire: 0x0301 - Crypto: Ed25519 + BLAKE2b-256
 echo.
-echo  Close this window to stop server
+echo  The server runs in its own window "Vireo v3.1 Server":
+echo  close that window (or press Ctrl+C in it) to stop it.
 echo ========================================
-pause >nul
-
-echo Stopping server...
-taskkill /F /IM python.exe 2>nul
-echo Done.
 pause

@@ -1,0 +1,38 @@
+{
+  "$schema": "vireo-conformance-vector/v1",
+  "id": "002_jcs_numbers_unicode",
+  "description": "RFC 8785 numbers (ECMAScript form), UTF-16 key order with non-BMP keys, and the Vireo NFC profile. PENDING: Rust (code-point key order, serde float format, no NFC) and TypeScript (no NFC) do not match yet; move to vectors/ once they do.",
+  "version": "3.1",
+  "input_fields": {
+    "intent": "NEGOTIATE",
+    "timestamp_ms": 1773168000000,
+    "nonce_hex": "f0e0d0c0b0a090807060504030201000",
+    "sender_did": "did:vireo:alice",
+    "recipient_did": "did:vireo:bob",
+    "payload": {
+      "price": 12.5,
+      "ratio": 0.1,
+      "whole_float": 3.0,
+      "neg_zero": -0.0,
+      "big_float": 1e+21,
+      "tiny": 1e-07,
+      "max_safe_int": 9007199254740991,
+      "\u20ac": "BMP key below the surrogate range",
+      "\ud83d\ude00": "non-BMP key (UTF-16 surrogate pair)",
+      "\uff61": "BMP key above the surrogate range: UTF-16 sorts it after the emoji",
+      "\ue000": "private-use key, also above the surrogate range",
+      "cafe\u0301": "decomposed key, NFC-normalized before sorting",
+      "text": "e\u0301 is NFC-normalized in values too"
+    }
+  },
+  "keys": {
+    "private_key_hex": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+    "public_key_hex": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  },
+  "expected_outputs": {
+    "canonical_bytes_hex": "56495245030100030000019cd90c7c00f0e0d0c0b0a090807060504030201000146a49bb214c9acee5390b2d715491ace1ccc853beb136641f1d4621279f3737a43d44f5f3f197f4c61c2ab5d4e9c0e65fb408dfdda1ca7805397c8c3e821ea5000001b37b226269675f666c6f6174223a31652b32312c22636166c3a9223a226465636f6d706f736564206b65792c204e46432d6e6f726d616c697a6564206265666f726520736f7274696e67222c226d61785f736166655f696e74223a393030373139393235343734303939312c226e65675f7a65726f223a302c227072696365223a31322e352c22726174696f223a302e312c2274657874223a22c3a9206973204e46432d6e6f726d616c697a656420696e2076616c75657320746f6f222c2274696e79223a31652d372c2277686f6c655f666c6f6174223a332c22e282ac223a22424d50206b65792062656c6f772074686520737572726f676174652072616e6765222c22f09f9880223a226e6f6e2d424d50206b657920285554462d313620737572726f67617465207061697229222c22ee8080223a22707269766174652d757365206b65792c20616c736f2061626f76652074686520737572726f676174652072616e6765222c22efbda1223a22424d50206b65792061626f76652074686520737572726f676174652072616e67653a205554462d313620736f7274732069742061667465722074686520656d6f6a69227d",
+    "canonical_bytes_len": 535,
+    "wire_hash_hex": "67fa8ca70f358e47fadc166df784dd4576ea043348bc34bd1260fc87e1225b87",
+    "signature_hex": "1acaf03d44fdbc9ee37101a5d4f705b5c4bf19d8b9b6f088a50585484f2c50241124e7b86fd156925fe8f3a10c8952669f24146dc1d81dd13b34991d1da6fe07"
+  }
+}

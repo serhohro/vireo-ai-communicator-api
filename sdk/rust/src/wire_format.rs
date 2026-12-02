@@ -19,8 +19,9 @@
 //! +----------------------------------------------+
 //! ```
 
-use serde_json::Value;
-use std::collections::BTreeMap;
+use serde_json::{Number, Value};
+use std::collections::HashSet;
+use unicode_normalization::UnicodeNormalization;
 
 pub const WIRE_MAGIC: [u8; 4] = *b"VIRE";
 pub const WIRE_VERSION: u16 = 0x0301;
@@ -86,29 +87,199 @@ pub fn canonical_wire_bytes(env: &Envelope) -> Result<Vec<u8>, WireError> {
     Ok(out)
 }
 
-/// RFC 8785 JSON Canonicalization Scheme.
+/// RFC 8785 JSON Canonicalization Scheme + the Vireo NFC profile.
 ///
-/// - Keys sorted lexicographically by Unicode code point
-/// - No whitespace outside strings
-/// - UTF-8 encoding
+/// Byte-identical with the Python reference (core/crypto/canonical.py):
+/// - every string (keys and values) is NFC-normalized; keys that collide after
+///   NFC are an error;
+/// - object members sorted by key as UTF-16 code units (RFC 8785 section 3.2.3);
+/// - numbers formatted like ECMAScript `Number.prototype.toString`
+///   (RFC 8785 section 3.2.2.3): `1.0` -> `1`, `-0.0` -> `0`, `1e21` -> `1e+21`;
+/// - integers beyond +/-(2^53 - 1) only if their double's canonical text is the
+///   same integer; NaN / Infinity rejected;
+/// - minimal string escaping, no insignificant whitespace.
 pub fn jcs_serialize(value: &Value) -> Result<Vec<u8>, WireError> {
-    let canonical = canonicalize(value);
-    serde_json::to_vec(&canonical)
-        .map_err(|e| WireError::Serialization(e.to_string()))
+    let mut out = String::new();
+    write_value(value, &mut out, 0)?;
+    Ok(out.into_bytes())
 }
 
-fn canonicalize(value: &Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut sorted = BTreeMap::new();
-            for (k, v) in map {
-                sorted.insert(k.clone(), canonicalize(v));
-            }
-            Value::Object(sorted.into_iter().collect())
-        }
-        Value::Array(arr) => Value::Array(arr.iter().map(canonicalize).collect()),
-        other => other.clone(),
+/// Nesting limit enforced when canonicalizing (same as the Python reference).
+pub const MAX_DEPTH: usize = 128;
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+fn nfc(s: &str) -> String {
+    s.nfc().collect()
+}
+
+fn write_value(value: &Value, out: &mut String, depth: usize) -> Result<(), WireError> {
+    if depth > MAX_DEPTH {
+        return Err(WireError::Serialization(format!(
+            "payload nested deeper than {MAX_DEPTH}"
+        )));
     }
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&format_number(n)?),
+        Value::String(s) => write_string(&nfc(s), out),
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_value(item, out, depth + 1)?;
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let mut seen: HashSet<String> = HashSet::with_capacity(map.len());
+            let mut members: Vec<(String, &Value)> = Vec::with_capacity(map.len());
+            for (k, v) in map {
+                let key = nfc(k);
+                if !seen.insert(key.clone()) {
+                    return Err(WireError::Serialization(format!(
+                        "duplicate key after NFC normalization: {key:?}"
+                    )));
+                }
+                members.push((key, v));
+            }
+            members.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            out.push('{');
+            for (i, (k, v)) in members.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_string(k, out);
+                out.push(':');
+                write_value(v, out, depth + 1)?;
+            }
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+/// RFC 8785 section 3.2.2.2: escape only `"`, `\` and control characters.
+fn write_string(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\x0C' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn format_number(n: &Number) -> Result<String, WireError> {
+    if let Some(i) = n.as_i64() {
+        if i.unsigned_abs() <= MAX_SAFE_INTEGER as u64 {
+            return Ok(i.to_string());
+        }
+        return format_big_integer(i as i128);
+    }
+    if let Some(u) = n.as_u64() {
+        return format_big_integer(u as i128);
+    }
+    match n.as_f64() {
+        Some(f) => format_f64(f),
+        None => Err(WireError::Serialization("unrepresentable number".to_string())),
+    }
+}
+
+/// Integers beyond +/-(2^53 - 1) are valid only when the canonical text of
+/// their double denotes exactly the same integer (no silent rounding).
+fn format_big_integer(i: i128) -> Result<String, WireError> {
+    let text = format_f64(i as f64)?;
+    if parse_integer_text(&text) == Some(i) {
+        return Ok(text);
+    }
+    Err(WireError::Serialization(format!(
+        "integer {i} is not exactly representable as a canonical IEEE-754 double; encode it as a string"
+    )))
+}
+
+/// Integer value of canonical number text ("123", "-1e+21", "1.5e+22"), if integral.
+fn parse_integer_text(text: &str) -> Option<i128> {
+    let (negative, body) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let magnitude: i128 = match body.split_once('e') {
+        None => body.parse::<i128>().ok()?,
+        Some((mantissa, exp)) => {
+            let exp: i32 = exp.trim_start_matches('+').parse().ok()?;
+            let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+            let shift = exp - frac_part.len() as i32;
+            if shift < 0 {
+                return None;
+            }
+            let digits: i128 = format!("{int_part}{frac_part}").parse().ok()?;
+            digits.checked_mul(10i128.checked_pow(shift as u32)?)?
+        }
+    };
+    Some(if negative { -magnitude } else { magnitude })
+}
+
+/// ECMAScript `Number.prototype.toString` for a finite double.
+pub fn format_f64(x: f64) -> Result<String, WireError> {
+    if !x.is_finite() {
+        return Err(WireError::Serialization(format!(
+            "JCS forbids non-finite numbers: {x}"
+        )));
+    }
+    if x == 0.0 {
+        return Ok("0".to_string()); // also -0.0
+    }
+    if x.fract() == 0.0 && x.abs() <= MAX_SAFE_INTEGER as f64 {
+        return Ok(format!("{}", x as i64));
+    }
+    // `{:e}` prints the shortest round-tripping digits: "1.5e1", "1e21", "5e-324".
+    let sci = format!("{:e}", x.abs());
+    let (mantissa, exp) = sci.split_once('e').expect("LowerExp output has an exponent");
+    let exp: i32 = exp.parse().expect("integer exponent");
+    let all_digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let digits = all_digits.trim_end_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    let k = digits.len() as i32;
+    let n = exp + 1; // value = 0.d1d2...dk * 10^n
+
+    let mut out = String::new();
+    if x < 0.0 {
+        out.push('-');
+    }
+    if k <= n && n <= 21 {
+        out.push_str(digits);
+        out.push_str(&"0".repeat((n - k) as usize));
+    } else if 0 < n && n <= 21 {
+        out.push_str(&digits[..n as usize]);
+        out.push('.');
+        out.push_str(&digits[n as usize..]);
+    } else if -6 < n && n <= 0 {
+        out.push_str("0.");
+        out.push_str(&"0".repeat((-n) as usize));
+        out.push_str(digits);
+    } else {
+        let e = n - 1;
+        out.push_str(&digits[..1]);
+        if k > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+        out.push('e');
+        out.push(if e >= 0 { '+' } else { '-' });
+        out.push_str(&e.abs().to_string());
+    }
+    Ok(out)
 }
 
 /// Parse canonical wire bytes into an envelope.
@@ -247,6 +418,68 @@ mod tests {
         let mut wire = canonical_wire_bytes(&sample()).unwrap();
         wire[0] = b'X';
         assert!(matches!(parse_wire_bytes(&wire), Err(WireError::BadMagic)));
+    }
+
+    #[test]
+    fn test_rfc8785_numbers() {
+        // RFC 8785 Appendix B: IEEE-754 bit pattern -> canonical text.
+        let cases: &[(u64, &str)] = &[
+            (0x0000000000000000, "0"),
+            (0x8000000000000000, "0"),
+            (0x0000000000000001, "5e-324"),
+            (0x7fefffffffffffff, "1.7976931348623157e+308"),
+            (0x4340000000000000, "9007199254740992"),
+            (0x4430000000000000, "295147905179352830000"),
+            (0x44b52d02c7e14af6, "1e+23"),
+            (0x444b1ae4d6e2ef50, "1e+21"),
+            (0x3eb0c6f7a0b5ed8c, "9.999999999999997e-7"),
+            (0x3eb0c6f7a0b5ed8d, "0.000001"),
+            (0x41b3de4355555553, "333333333.3333332"),
+            (0xbecbf647612f3696, "-0.0000033333333333333333"),
+            (0x43143ff3c1cb0959, "1424953923781206.2"),
+        ];
+        for (bits, expected) in cases {
+            assert_eq!(format_f64(f64::from_bits(*bits)).unwrap(), *expected, "bits {bits:#018x}");
+        }
+        assert!(format_f64(f64::NAN).is_err());
+        assert!(format_f64(f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn test_jcs_numbers_and_unicode() {
+        // Mirrors tests/conformance/vectors_pending/002_jcs_numbers_unicode.json.
+        let v = serde_json::json!({
+            "whole": 3.0,
+            "neg_zero": -0.0,
+            "big": 1e21,
+            "tiny": 1e-7,
+            "\u{E000}": 1,
+            "\u{1F600}": 2,
+            "cafe\u{301}": 3,
+        });
+        let out = String::from_utf8(jcs_serialize(&v).unwrap()).unwrap();
+        // UTF-16 order puts the surrogate pair (U+1F600) before U+E000.
+        assert_eq!(
+            out,
+            "{\"big\":1e+21,\"caf\u{E9}\":3,\"neg_zero\":0,\"tiny\":1e-7,\"whole\":3,\"\u{1F600}\":2,\"\u{E000}\":1}"
+        );
+    }
+
+    #[test]
+    fn test_jcs_rejects_nfc_duplicates_and_inexact_integers() {
+        let dup = serde_json::json!({ "\u{E9}": 1, "e\u{301}": 2 });
+        assert!(jcs_serialize(&dup).is_err());
+        let inexact: Value = serde_json::from_str("[9007199254740993]").unwrap();
+        assert!(jcs_serialize(&inexact).is_err());
+        let exact: Value = serde_json::from_str("[9007199254740992]").unwrap();
+        assert_eq!(jcs_serialize(&exact).unwrap(), b"[9007199254740992]".to_vec());
+    }
+
+    #[test]
+    fn test_jcs_string_escaping() {
+        let v = serde_json::json!(["\u{20AC}$\u{F}\nA'B\"\\\\\"/"]);
+        let out = String::from_utf8(jcs_serialize(&v).unwrap()).unwrap();
+        assert_eq!(out, "[\"\u{20AC}$\\u000f\\nA'B\\\"\\\\\\\\\\\"/\"]");
     }
 
     #[test]

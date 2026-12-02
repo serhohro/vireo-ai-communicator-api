@@ -11,7 +11,7 @@ class ExecutorAgent(Agent):
             "status": "completed",
             "tokens_used": params.get("estimated_tokens", 0),
         }
-        from core.crypto.hashing import blake2b_256
+        from core.crypto.blake2b import blake2b_256
         import json
         result_hash = blake2b_256(
             json.dumps(result, sort_keys=True).encode()

@@ -15,6 +15,8 @@ Entry point:
 from flask import Flask
 from flask_cors import CORS
 
+from core.config import config
+
 from .routes import register_routes
 from .middleware import register_middleware
 from .auth import AuthManager, AuthContext, require_auth, require_api_key
@@ -27,12 +29,19 @@ def create_app() -> Flask:
     Returns:
         Configured Flask app with all routes registered.
     """
+    config.validate()
     app = Flask(
         __name__,
         static_folder="../web",
         static_url_path="/static",
     )
-    CORS(app)
+    # Bound request bodies: the largest legal message plus the 100-byte frame
+    # (JSON envelopes are hex/JSON-expanded, hence the factor of 3).
+    app.config["MAX_CONTENT_LENGTH"] = 3 * config.MAX_PAYLOAD_SIZE + 4096
+    # Cross-origin access only for explicitly configured origins; the bundled
+    # UI is same-origin and needs none.
+    if config.CORS_ORIGINS:
+        CORS(app, origins=config.CORS_ORIGINS)
 
     register_middleware(app)
     register_routes(app)
@@ -48,4 +57,4 @@ __all__ = [
     "require_api_key",
 ]
 
-__version__ = "3.1.0"
+from core.version import __version__  # noqa: E402,F401

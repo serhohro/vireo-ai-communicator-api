@@ -14,4 +14,4 @@ __all__ = [
     "Level2Sandbox", "Level3Sandbox",
 ]
 
-__version__ = "3.1.0"
+from core.version import __version__  # noqa: E402,F401

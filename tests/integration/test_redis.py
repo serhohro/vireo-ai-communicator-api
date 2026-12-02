@@ -169,4 +169,5 @@ class TestRedisIntegration:
         # Clear queue
         await redis_transport.clear_queue("clear_test")
         
-        length = await redis_transport.get_queue_length("
+        length = await redis_transport.get_queue_length("clear_test")
+        assert length == 0

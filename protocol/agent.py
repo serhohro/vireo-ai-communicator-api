@@ -8,9 +8,10 @@ from typing import Any, Optional
 
 from core.crypto.ed25519 import sign_vireo_message
 from core.crypto.canonical import canonical_wire_bytes
-from core.crypto.hashing import did_hash
-from core.protocol.state import ProtocolState, VireoStateMachine
+from core.crypto.blake2b import did_hash
+from core.protocol.state import VireoStateMachine, state_for_intent
 from core.protocol.nonce_manager import get_nonce_manager
+from core.protocol.validator import decode_envelope
 from core.protocol.verification import verify_vireo_signature
 from core.identity.did import make_did, register_did
 
@@ -33,12 +34,13 @@ class Agent:
         private_key_hex: str,
         public_key_hex: str,
         name: Optional[str] = None,
+        did: Optional[str] = None,
     ):
         self.id = agent_id
         self.name = name or agent_id
         self.private_key_hex = private_key_hex
         self.public_key_hex = public_key_hex
-        self.did = make_did(self.name)
+        self.did = did or make_did(self.name)
         self.sm = VireoStateMachine()
         self.capabilities: list[str] = []
         self._pending_proposals: dict[str, dict] = {}
@@ -94,19 +96,17 @@ class Agent:
         if not result["valid"]:
             return {"accepted": False, "error": result["error"]}
 
-        env = message["envelope"]
-        nonce = bytes.fromhex(env["nonce"]) if isinstance(env["nonce"], str) else env["nonce"]
-        sender_hash = bytes.fromhex(env["sender_did_hash"]) if isinstance(env["sender_did_hash"], str) else env["sender_did_hash"]
+        env = decode_envelope(message["envelope"])
 
         # Nonce replay check
         nm = get_nonce_manager()
-        ok, err = nm.check_and_store(nonce, sender_hash, env["timestamp_ms"])
+        ok, err = nm.check_and_store(env["nonce"], env["sender_did_hash"], env["timestamp_ms"])
         if not ok:
             return {"accepted": False, "error": err}
 
         # Apply state transition
         try:
-            target_state = ProtocolState(env["intent"])
+            target_state = state_for_intent(env["intent"])
             self.sm.transition(target_state)
         except Exception as e:
             return {"accepted": False, "error": f"state transition failed: {e}"}
@@ -133,13 +133,16 @@ class Agent:
 
     def evaluate_proposal(self, terms: dict) -> tuple[str, str]:
         """
-        Deterministic policy check.
-        Returns (decision, reason) where decision ∈ {"accept", "reject"}.
+        Deterministic policy check against the configured hard limits
+        (VIREO_MAX_COST_USD, VIREO_MAX_TOKENS_LIMIT; defaults 10 USD / 100000).
+        Returns (decision, reason) where decision is "accept" or "reject".
         """
-        max_cost = 10.0
-        if terms.get("cost_usd", 0) > max_cost:
+        from core.config import config
+
+        max_cost = config.MAX_COST_USD
+        if _num(terms.get("cost_usd", 0)) > max_cost:
             return "reject", f"cost exceeds max {max_cost}"
-        if terms.get("max_tokens", 0) > 100_000:
+        if _num(terms.get("max_tokens", 0)) > config.MAX_TOKENS_LIMIT:
             return "reject", "max_tokens exceeds limit"
         return "accept", "policy passed"
 
@@ -155,3 +158,10 @@ class Agent:
 
     def state_info(self) -> dict:
         return self.sm.to_dict()
+
+
+def _num(value) -> float:
+    """Terms come from the network: treat non-numbers as violating every limit."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return float("inf")
+    return float(value)

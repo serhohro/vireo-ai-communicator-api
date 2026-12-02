@@ -121,3 +121,6 @@ vireo-research/responses-backup/
 
 # Research backup (full AI outputs, not published due to ToS)
 vireo-research/responses-backup/
+
+# Runtime state written by the server / test suite
+var/

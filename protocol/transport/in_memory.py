@@ -8,7 +8,7 @@ from collections import defaultdict
 from typing import Dict, List
 
 from .base import Transport, Handler
-from ..message import Message
+from core.protocol.message import VireoMessage as Message
 
 
 class InMemoryEventBus(Transport):

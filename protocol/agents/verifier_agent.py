@@ -3,7 +3,7 @@ Verifier Agent v3.1 — real verification with evidence.
 """
 
 from protocol.agent import Agent
-from core.crypto.hashing import blake2b_256
+from core.crypto.blake2b import blake2b_256
 import json
 
 

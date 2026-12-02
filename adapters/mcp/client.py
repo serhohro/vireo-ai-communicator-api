@@ -1,4 +1,4 @@
-# Vireo v3.0.0 — MCP Client
+# Vireo — MCP Client
 # Model Context Protocol Client Adapter
 
 import json
@@ -8,9 +8,10 @@ from typing import Optional, Dict, Any, List, Callable, Union
 from dataclasses import dataclass, field
 from enum import Enum
 
-from core.protocol.message import Message, Intent
-from core.identity.did import DID
+from core.protocol.message import VireoMessage
+from core.types import Intent
 from core.errors import ProtocolError, ValidationError
+from core.version import __version__
 
 
 class MCPMethod(Enum):
@@ -884,7 +885,7 @@ class MCPClient:
         elif method == MCPMethod.STATUS.value:
             return {
                 "status": "running",
-                "version": "3.0.0",
+                "version": __version__,
                 "uptime": 3600,
                 "agents": len(self._contexts) + 1
             }
@@ -1013,7 +1014,7 @@ class MCPMessageConverter:
     """
     
     @staticmethod
-    def vireo_to_mcp(message: Message) -> MCPMessage:
+    def vireo_to_mcp(message: VireoMessage) -> MCPMessage:
         """
         Convert Vireo message to MCP message.
         
@@ -1030,15 +1031,17 @@ class MCPMessageConverter:
             Intent.VERIFY: MCPMethod.VERIFY_CONTRACT.value,
         }
         
-        method = intent_to_method.get(message.intent, "unknown")
-        
+        method = intent_to_method.get(Intent(message.intent), "unknown")
+        payload = dict(message.payload or {})
+        proposal_id = payload.pop("proposal_id", None) or message.nonce.hex()
+
         return MCPMessage(
-            message_id=message.proposal_id,
+            message_id=proposal_id,
             method=method,
-            params=message.payload or {},
+            params=payload,
             timestamp=message.timestamp_ms // 1000,
-            from_agent=message.sender.split(":")[-1],
-            to_agent=message.recipient.split(":")[-1]
+            from_agent=message.sender_did.split(":")[-1],
+            to_agent=message.recipient_did.split(":")[-1]
         )
     
     @staticmethod
@@ -1046,7 +1049,7 @@ class MCPMessageConverter:
         mcp_message: MCPMessage,
         sender_did: str,
         recipient_did: str
-    ) -> Message:
+    ) -> VireoMessage:
         """
         Convert MCP message to Vireo message.
         
@@ -1067,10 +1070,9 @@ class MCPMessageConverter:
         
         intent = method_to_intent.get(mcp_message.method, Intent.PROPOSE)
         
-        return Message.create(
-            sender=sender_did,
-            recipient=recipient_did,
-            intent=intent,
-            proposal_id=mcp_message.message_id,
-            payload=mcp_message.params
+        return VireoMessage(
+            intent=intent.value,
+            sender_did=sender_did,
+            recipient_did=recipient_did,
+            payload={**(mcp_message.params or {}), "proposal_id": mcp_message.message_id},
         )

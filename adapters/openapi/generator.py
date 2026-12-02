@@ -1,12 +1,13 @@
 # Vireo v3.0.0 — OpenAPI Generator
 
 from typing import Dict, Any, List, Optional
+from core.version import __version__
 
 
 class OpenAPIGenerator:
     """OpenAPI specification generator."""
     
-    def __init__(self, title: str = "Vireo API", version: str = "3.0.0"):
+    def __init__(self, title: str = "Vireo API", version: str = __version__):
         self.title = title
         self.version = version
         self._paths: Dict[str, Dict[str, Any]] = {}
