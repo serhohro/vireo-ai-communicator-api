@@ -22,6 +22,20 @@ Vireo unifies four layers in a single protocol:
 | Identity | DID-based (`did:vireo:...`) | None in A2A/MCP |
 
 No other AI-to-AI protocol combines all four layers — language, wire format, cryptography, and identity — in a single deterministic format.
+# Vireo AI Agent System 🌿
+
+An autonomous AI agent framework featuring cryptographic identities, verified wire message signatures, and deterministic state transitions.
+
+## 🎥 Live Demo
+
+[![Vireo v3.1.0 Live Demo](https://img.youtube.com/vi/bp0RAIzArcQ/maxresdefault.jpg)](https://www.youtube.com/watch?v=bp0RAIzArcQ)
+
+> 💡 *Turn on subtitles in the player for the guided walkthrough.*
+
+---
+
+## Key Features
+- **Cryptographic Wire & Identity:** Ed25519 signing + BLAKE2b-256 bound to DIDs...
 
 ## What makes Vireo different
 
