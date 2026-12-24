@@ -4,11 +4,11 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![CI](https://github.com/serhohro/vireo-ai-communicator-api/actions/workflows/conformance.yml/badge.svg)](https://github.com/serhohro/vireo-ai-communicator-api/actions/workflows/conformance.yml)
 
-AI-to-AI communication language and wire protocol with built-in Ed25519, DIDs, and contract lifecycle. Byte-identical cross-language wire format (Python <-> Rust <-> TypeScript).
+A language and wire protocol for AI-to-AI communication with built-in Ed25519, DIDs, and contract lifecycle. Cross-language wire format with byte-identical output (Python ↔ Rust ↔ TypeScript).
 
-`did:vireo` is registered in the W3C DID Method Registry (W3C Group Note, 26 September 2026).
+did:vireo is registered in the W3C DID Method Registry (W3C Group Note, 26 September 2026).
 
-Standards aren't declared. They're reproduced.
+Standards are defined by reproducible implementations.
 
 ## Why Vireo
 
